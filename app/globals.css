@@ -185,6 +185,8 @@ p { margin: 0; line-height: 1.45; }
   .bug-right { top: 10px; }
   .app.wide .topbar { right: 330px; justify-content: flex-end; }
   .app.wide .topbar .brand { display: none; }
+  .dock.compact { display: none; }
+  .dock.compact ~ * , .match:has(.dock.compact) .app.wide .topbar { right: 0; }
 }
 
 .app.wide .topbar .brand { visibility: hidden; }

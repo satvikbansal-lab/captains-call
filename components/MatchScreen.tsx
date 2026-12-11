@@ -292,7 +292,7 @@ export default function MatchScreen(props: Props) {
         )}
       </div>
 
-      <div className="dock">
+      <div className={`dock ${phase === 'ready' || phase === 'bowling' || phase === 'animating' ? 'compact' : ''}`}>
         {phase === 'tied' && (
           <div className="card overbreak">
             <h2>It&apos;s a tie!</h2>
