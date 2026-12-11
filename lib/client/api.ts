@@ -7,7 +7,12 @@ import { corpusDoc } from '@/lib/ai/retrieve';
 // Browser-side calls to our own API routes. Every call has a timeout and a
 // local fallback, so the game keeps going even offline.
 
+// The single-file build (a playable page with no server) sets this, and uses the
+// rule-based coach, umpire and story text directly.
+const OFFLINE = process.env.NEXT_PUBLIC_OFFLINE === '1';
+
 async function post<T>(url: string, body: unknown, timeoutMs: number): Promise<T | null> {
+  if (OFFLINE) return null;
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
