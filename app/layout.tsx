@@ -1,16 +1,17 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import './career.css';
 
 export const metadata: Metadata = {
-  title: "Captain's Call: World Cup Story Mode",
-  description: 'A mobile cricket game with AI at its core: real T20 rules, a rival coach that learns how you bat, and the drama behind the scenes.',
+  title: "Captain's Call: Cricket Career",
+  description: 'A cricket career and life simulation with AI at its core: real T20 rules, an AI coach that learns how you bat, and characters who remember every choice you make.',
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
-  themeColor: '#07140f',
+  themeColor: '#07090b',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

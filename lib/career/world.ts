@@ -1,0 +1,132 @@
+import type { AiBatter } from '@/lib/engine/ai';
+import { mulberry32 } from '@/lib/engine/rng';
+import type { Bowler, DeliveryId } from '@/lib/engine/types';
+import { RIVALS, type Coach, type RivalTeam } from '@/lib/data/teams';
+
+// The career world: teams at each level (domestic, franchise, international),
+// their fictional squads, and the venues of the World Tour. Every person is
+// fictional; nations, cities and grounds are real places.
+
+export interface Team extends RivalTeam {
+  level: 'domestic' | 'franchise' | 'international';
+  city: string;
+}
+
+const IN_FIRST = ['Arjun', 'Rohan', 'Aditya', 'Karan', 'Siddharth', 'Varun', 'Nikhil', 'Pranav', 'Yash', 'Harsh', 'Dev', 'Aakash', 'Sameer', 'Vivek', 'Ankit', 'Gaurav', 'Akshay', 'Tushar', 'Kunal', 'Abhay', 'Neel', 'Om', 'Parth', 'Rehan', 'Sahil', 'Tejas', 'Uday', 'Vedant', 'Zaid', 'Ishan'];
+const IN_LAST = ['Mehra', 'Kulkarni', 'Deshpande', 'Rao', 'Pillai', 'Reddy', 'Chauhan', 'Joshi', 'Naik', 'Bhatt', 'Saxena', 'Menon', 'Kapoor', 'Bose', 'Ghosh', 'Arora', 'Bajaj', 'Malik', 'Sinha', 'Trivedi', 'Hegde', 'Iyer', 'Kamath', 'Nair', 'Shetty', 'Wagle', 'Patil', 'Desai', 'Rathi', 'Gokhale'];
+const INTL: Record<string, [string[], string[]]> = {
+  sa: [['Thabo', 'Jaco', 'Siya', 'Ryno', 'Lungi', 'Pieter', 'Kagiso', 'Marco', 'Wian', 'Sizwe', 'Ruan'], ['Mokoena', 'Steyl', 'Nkosi', 'Pienaar', 'Van Wyk', 'Botes', 'Dlamini', 'Venter', 'Coetzer', 'Khumalo', 'Le Roux']],
+  eng: [['Ollie', 'Sam', 'Danny', 'Ben', 'Harry', 'Tom', 'Jack', 'Will', 'Archie', 'Freddie', 'Rory'], ['Fenwick', 'Hartley', 'Croft', 'Ashdown', 'Pembury', 'Whitlock', 'Garside', 'Hollins', 'Marlow', 'Thorne', 'Elsworth']],
+  aus: [['Mitch', 'Lachie', 'Tom', 'Josh', 'Cam', 'Riley', 'Brodie', 'Hamish', 'Nate', 'Kyle', 'Zac'], ['Calder', 'Bryce', 'Kessler', 'Wren', 'Duggan', 'Petrie', 'Haddon', 'Morrow', 'Sayer', 'Tollner', 'Vickery']],
+};
+
+const WEAKNESSES: DeliveryId[][] = [['short', 'bouncer'], ['yorker'], ['googly'], ['slower-ball'], ['outswinger'], ['wide-yorker'], []];
+
+/** A fictional XI, generated the same way every time for a team. */
+export function squadFor(team: Team, seed: number): AiBatter[] {
+  const rng = mulberry32(seed);
+  const names = INTL[team.id] ?? [IN_FIRST, IN_LAST];
+  const used = new Set<string>(team.bowlers.map((b) => b.name));
+  const pick = () => {
+    for (let i = 0; i < 50; i++) {
+      const n = `${names[0][Math.floor(rng() * names[0].length)]} ${names[1][Math.floor(rng() * names[1].length)]}`;
+      if (!used.has(n)) { used.add(n); return n; }
+    }
+    return `Player ${used.size}`;
+  };
+  const roles = ['Opener', 'Opener', 'Top order', 'Top order', 'Finisher', 'All-rounder', 'Wicket-keeper'];
+  const skill = [0.62, 0.6, 0.66, 0.6, 0.55, 0.5, 0.45];
+  const aggression = [0.55, 0.5, 0.45, 0.5, 0.65, 0.6, 0.55];
+  const top: AiBatter[] = roles.map((role, i) => ({
+    id: `${team.id}-bat${i}`, name: pick(), role, skill: Math.min(0.85, skill[i] + (rng() - 0.5) * 0.12 + (team.level === 'international' ? 0.04 : team.level === 'franchise' ? 0.02 : 0)),
+    aggression: aggression[i] + (rng() - 0.5) * 0.15, weakVs: WEAKNESSES[Math.floor(rng() * WEAKNESSES.length)],
+  }));
+  // The bowlers bat at 8-11.
+  const tail: AiBatter[] = team.bowlers.slice(0, 4).map((b, i) => ({
+    id: b.id, name: b.name, role: 'Bowler', skill: 0.35 - i * 0.06, aggression: 0.45, weakVs: ['short', 'bouncer'],
+  }));
+  return [...top, ...tail];
+}
+
+function coach(name: string, nickname: string, personality: string, tactics: string, sledges: string[]): Coach {
+  return { name, nickname, personality, egoTrigger: 'Being out-thought', tactics, voiceLang: 'en-IN', sledges, pressLines: [] };
+}
+
+function bowlers(prefix: string, base: number, names: string[]): Bowler[] {
+  return [
+    { id: `${prefix}-q`, name: names[0], type: 'pace', style: 'Right-arm fast', kmh: base + 8, oversLeft: 4, enforcer: true },
+    { id: `${prefix}-s`, name: names[1], type: 'pace', style: 'Left-arm swing', kmh: base, oversLeft: 4 },
+    { id: `${prefix}-m`, name: names[2], type: 'pace', style: 'Right-arm medium', kmh: base - 8, oversLeft: 4 },
+    { id: `${prefix}-l`, name: names[3], type: 'spin', style: 'Leg-spin', kmh: 90, oversLeft: 4 },
+    { id: `${prefix}-o`, name: names[4], type: 'spin', style: 'Off-spin', kmh: 85, oversLeft: 4 },
+  ];
+}
+
+const T = (t: Team) => t;
+
+export const TEAMS: Record<string, Team> = {
+  // ---- Domestic T20 Trophy ----
+  western: T({ id: 'western', nation: 'Western Lions', short: 'WL', city: 'Pune', level: 'domestic', colours: { primary: '#0f766e', secondary: '#f59e0b' },
+    coach: coach('Anand Varma', 'The System', 'Calm, data-driven, fair.', 'Plans every ball from the numbers.', []),
+    bowlers: bowlers('wl', 132, ['Ishaan Bhatia', 'Om Patil', 'Sahil Naik', 'Rehan Malik', 'Tejas Iyer']) }),
+  eastern: T({ id: 'eastern', nation: 'Eastern Tigers', short: 'ET', city: 'Kolkata', level: 'domestic', colours: { primary: '#b45309', secondary: '#111827' },
+    coach: coach('Subroto Dey', 'The Grinder', 'Old-school and stubborn.', 'Dries up the runs and waits for mistakes.', ['First season? It shows.', 'Big crowd today. Try not to embarrass yourself.']),
+    bowlers: bowlers('et', 130, ['Arka Bose', 'Neel Ghosh', 'Uday Sinha', 'Parth Trivedi', 'Abhay Saxena']) }),
+  northern: T({ id: 'northern', nation: 'Northern Hawks', short: 'NH', city: 'Chandigarh', level: 'domestic', colours: { primary: '#1d4ed8', secondary: '#e5e7eb' },
+    coach: coach('Gurmeet Sandhu', 'The Hammer', 'Loud and aggressive.', 'Bouncers and pace, every over.', ['Bring a helmet, kid.', 'You won\'t last an over.']),
+    bowlers: bowlers('nh', 136, ['Harsh Malik', 'Karan Arora', 'Yash Bajaj', 'Vivek Rathi', 'Dev Kapoor']) }),
+  southern: T({ id: 'southern', nation: 'Southern Stars', short: 'SS', city: 'Chennai', level: 'domestic', colours: { primary: '#7c3aed', secondary: '#fde047' },
+    coach: coach('K. Raman', 'The Professor', 'Quiet and clever.', 'Spin in the middle, yorkers at the death.', ['We have studied you.', 'Same shot again? We are waiting.']),
+    bowlers: bowlers('ss', 128, ['Vedant Iyer', 'Kunal Menon', 'Akshay Hegde', 'Sameer Kamath', 'Tushar Nair']) }),
+  // ---- Franchise league ----
+  monarchs: T({ id: 'monarchs', nation: 'Mumbai Monarchs', short: 'MUM', city: 'Mumbai', level: 'franchise', colours: { primary: '#0b3d91', secondary: '#d4af37' },
+    coach: coach('Anand Varma', 'The System', 'Calm, data-driven, fair.', 'Plans every ball from the numbers.', []),
+    bowlers: bowlers('mm', 138, ['Ishaan Bhatia', 'Gaurav Deshpande', 'Zaid Malik', 'Pranav Joshi', 'Ankit Shetty']) }),
+  dragons: T({ id: 'dragons', nation: 'Delhi Dragons', short: 'DEL', city: 'Delhi', level: 'franchise', colours: { primary: '#dc2626', secondary: '#1e3a8a' },
+    coach: coach('Rajiv Khanna', 'The Showman', 'Flashy and loud.', 'Gambles on bouncers and slower balls.', ['Lights, camera, out!', 'This is a big boys\' league.']),
+    bowlers: bowlers('dd', 140, ['Rohan Chauhan', 'Varun Wagle', 'Nikhil Gokhale', 'Aakash Reddy', 'Siddharth Rao']) }),
+  cyclones: T({ id: 'cyclones', nation: 'Chennai Cyclones', short: 'CHE', city: 'Chennai', level: 'franchise', colours: { primary: '#facc15', secondary: '#1e3a8a' },
+    coach: coach('S. Venkat', 'Ice Cold', 'Unreadable and patient.', 'Squeezes with spin and waits.', ['Patience, captain. Patience.', 'The pitch is turning. So is the match.']),
+    bowlers: bowlers('cc', 136, ['Arjun Pillai', 'Kunal Iyer', 'Sameer Menon', 'Om Kamath', 'Neel Nair']) }),
+  // ---- International ----
+  india: T({ id: 'india', nation: 'India', short: 'IND', city: 'India', level: 'international', colours: { primary: '#1f4fd1', secondary: '#16307a' },
+    coach: coach('Anand Varma', 'The System', 'Calm, data-driven, fair.', 'Plans every ball from the numbers.', []),
+    bowlers: bowlers('in', 142, ['Ishaan Bhatia', 'Varun Deshpande', 'Karan Rao', 'Pranav Hegde', 'Ankit Joshi']) }),
+  ...Object.fromEntries(Object.values(RIVALS).map((r) => [r.id, { ...r, level: 'international' as const, city: r.nation, bowlers: r.bowlers.map((b) => ({ ...b, oversLeft: 4 })) }])),
+};
+
+export function teamById(id: string): Team {
+  return TEAMS[id];
+}
+
+// ---------- Venues (the World Tour) ----------
+
+export interface Venue {
+  id: string;
+  name: string;
+  city: string;
+  country: string;
+  /** Position on the world map, 0..100. */
+  map: { x: number; y: number };
+  time: 'day' | 'night' | 'dusk';
+  crowd: string[]; // crowd shirt colours
+  boundary: number; // metres
+  feel: string;
+  unlock: string; // what unlocks it
+}
+
+export const VENUES: Venue[] = [
+  { id: 'pune', name: 'Pune Cricket Ground', city: 'Pune', country: 'India', map: { x: 68.2, y: 50 }, time: 'day', crowd: ['#0f766e', '#f59e0b', '#ffffff'], boundary: 64, feel: 'A small home crowd that knows your name.', unlock: 'Your domestic home ground' },
+  { id: 'wankhede', name: 'Wankhede Stadium', city: 'Mumbai', country: 'India', map: { x: 67.6, y: 49 }, time: 'night', crowd: ['#0b3d91', '#d4af37', '#1f4fd1', '#ffffff'], boundary: 64, feel: 'Sea breeze, short boundaries and a deafening crowd.', unlock: 'Join the Mumbai Monarchs' },
+  { id: 'eden', name: 'Eden Gardens', city: 'Kolkata', country: 'India', map: { x: 72.2, y: 47.5 }, time: 'night', crowd: ['#b45309', '#1f4fd1', '#facc15'], boundary: 66, feel: 'Sixty thousand voices. The loudest ground in cricket.', unlock: 'Reach the Domestic T20 final' },
+  { id: 'dubai', name: 'Dubai International Cricket Stadium', city: 'Dubai', country: 'UAE', map: { x: 61.5, y: 45 }, time: 'night', crowd: ['#ffffff', '#1f4fd1', '#16a34a'], boundary: 68, feel: 'A ring of lights in the desert, neutral and electric.', unlock: 'Play for India' },
+  { id: 'lords', name: "Lord's", city: 'London', country: 'England', map: { x: 48.8, y: 28 }, time: 'day', crowd: ['#c8102e', '#f4f1e6', '#0b2d6b'], boundary: 66, feel: 'The Home of Cricket. Polite applause, until it isn\'t.', unlock: 'Play for India' },
+  { id: 'oval', name: 'The Oval', city: 'London', country: 'England', map: { x: 49.3, y: 28.6 }, time: 'dusk', crowd: ['#0b2d6b', '#c8102e', '#ffffff'], boundary: 68, feel: 'Gas holders on the skyline and a pitch that rewards pace.', unlock: 'Play for India' },
+  { id: 'newlands', name: 'Newlands', city: 'Cape Town', country: 'South Africa', map: { x: 53.5, y: 77 }, time: 'day', crowd: ['#007a4d', '#ffb612', '#ffffff'], boundary: 66, feel: 'Table Mountain behind the bowler\'s arm.', unlock: 'Play for India' },
+  { id: 'mcg', name: 'Melbourne Cricket Ground', city: 'Melbourne', country: 'Australia', map: { x: 88.5, y: 79 }, time: 'night', crowd: ['#ffcd00', '#00843d', '#1f4fd1'], boundary: 72, feel: 'The biggest ground of all. Ninety thousand seats.', unlock: 'Play for India' },
+  { id: 'scg', name: 'Sydney Cricket Ground', city: 'Sydney', country: 'Australia', map: { x: 90.5, y: 76 }, time: 'day', crowd: ['#ffcd00', '#00843d', '#ffffff'], boundary: 68, feel: 'Old stands, harbour light and a pitch that helps spin.', unlock: 'Play for India' },
+];
+
+export function venueById(id: string): Venue {
+  return VENUES.find((v) => v.id === id) ?? VENUES[0];
+}

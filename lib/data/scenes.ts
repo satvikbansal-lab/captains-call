@@ -3,7 +3,7 @@ import { RIVALS } from './teams';
 
 // Who appears in each story scene, where it happens, and how each character sounds.
 
-export type Env = 'dressing' | 'lobby' | 'pitch' | 'press' | 'meeting' | 'physio' | 'office';
+export type Env = 'dressing' | 'lobby' | 'pitch' | 'press' | 'meeting' | 'physio' | 'office' | 'hotel' | 'bus' | 'party';
 
 export interface CastMember {
   name: string;

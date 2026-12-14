@@ -1,7 +1,7 @@
 import { DELIVERIES } from '@/lib/engine/deliveries';
 import { checkField, FIELD_POSITIONS, maxOutsideFielders, repairField } from '@/lib/engine/field';
 import type { DeliveryId, Field, FieldPositionId } from '@/lib/engine/types';
-import { RIVALS } from '@/lib/data/teams';
+import { teamById } from '@/lib/career/world';
 import { askClaude, parseJsonObject } from './llm';
 import { ruleBasedCoach, type CoachPlan, type CoachRequest } from './fallbackCoach';
 import { retrieve } from './retrieve';
@@ -19,7 +19,7 @@ interface ModelPlan {
 }
 
 export async function aiCoach(req: CoachRequest): Promise<CoachPlan> {
-  const team = RIVALS[req.rivalId];
+  const team = teamById(req.rivalId);
   const fallback = ruleBasedCoach(req);
 
   // --- Retrieval: rules that constrain this decision, and this coach's persona ---
@@ -50,7 +50,7 @@ Reply with JSON only, no other text.`;
   const user = `CONTEXT (retrieved):
 ${context}
 
-MATCH: over ${req.overNumber}.${req.legalBallsThisOver}, chasing side needs ${req.runsNeeded} from ${req.ballsLeft} balls with ${req.wicketsInHand} wickets in hand.${req.freeHit ? ' This ball is a FREE HIT.' : ''} Bouncers already this over: ${req.bouncersThisOver}. Max fielders outside the circle now: ${maxOutsideFielders(req)}.
+MATCH: over ${req.overNumber}.${req.legalBallsThisOver}, ${req.firstInnings ? `batting side is batting first, about ${req.runsNeeded} short of a par score with ${req.ballsLeft} balls left` : `chasing side needs ${req.runsNeeded} from ${req.ballsLeft} balls`} with ${req.wicketsInHand} wickets in hand.${req.freeHit ? ' This ball is a FREE HIT.' : ''} Bouncers already this over: ${req.bouncersThisOver}. Max fielders outside the circle now: ${maxOutsideFielders(req)}.
 BOWLERS YOU MAY USE:
 ${bowlerLines}
 FIELD POSITIONS (pick exactly 9 different ones; "deep" = outside the circle):

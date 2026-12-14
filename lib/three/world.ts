@@ -60,6 +60,11 @@ export class CricketWorld {
   private movers: Mover[] = [];
   private raf = 0;
   private disposed = false;
+  // Adaptive quality: phones that can't keep up drop bloom, shadows and resolution.
+  private quality = 2;
+  private frameTimes: number[] = [];
+  private lastFrame = 0;
+  private size = { w: 1, h: 1 };
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
   private crowdTex: THREE.Texture | null = null;
@@ -81,7 +86,11 @@ export class CricketWorld {
   private outcomeDone: (() => void) | null = null;
   private celebrate: { rig: Human; start: number }[] = [];
   private stumpsHit = 0;
-  private camMode: 'tv' | 'chase' = 'tv';
+  private camMode: 'tv' | 'chase' | 'menu' = 'tv';
+  private hemi: THREE.HemisphereLight | null = null;
+  private keyLight: THREE.DirectionalLight | null = null;
+  private stars: THREE.Points | null = null;
+  private flightScale = 1;
   private tvPos = new THREE.Vector3(0, 5.0, -22);
   private tvLook = new THREE.Vector3(0, 0.45, 8.6);
   private lookAt = new THREE.Vector3().copy(this.tvLook);
@@ -128,6 +137,7 @@ export class CricketWorld {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.6, 0.82);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    if (typeof window !== 'undefined' && /[?&]gfx=low/.test(window.location.search)) this.setQuality(0);
     this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -218,8 +228,10 @@ export class CricketWorld {
   }
 
   private buildLights() {
-    this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1d3a22, 1.1));
+    this.hemi = new THREE.HemisphereLight(0xdfe8ff, 0x1d3a22, 1.1);
+    this.scene.add(this.hemi);
     const key = new THREE.DirectionalLight(0xfff4dc, 2.1);
+    this.keyLight = key;
     key.position.set(-30, 60, -20);
     key.target.position.set(0, 0, 4);
     key.castShadow = true;
@@ -237,6 +249,7 @@ export class CricketWorld {
     }
     const stars = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3)), new THREE.PointsMaterial({ color: 0xffffff, size: 1.2, sizeAttenuation: false, fog: false }));
     this.scene.add(stars);
+    this.stars = stars;
     const fill = new THREE.DirectionalLight(0xdfe8ff, 0.8);
     fill.position.set(40, 50, 30);
     this.scene.add(fill);
@@ -374,13 +387,54 @@ export class CricketWorld {
 
   // ---------- A delivery ----------
 
+  /** Day, dusk or night match: sky, light and floodlight glare. */
+  setTimeOfDay(time: 'day' | 'dusk' | 'night') {
+    if (time === 'night') {
+      this.scene.background = skyTexture();
+      (this.scene.fog as THREE.Fog).color.set(0x0e1a33);
+      if (this.hemi) this.hemi.intensity = 1.1;
+      if (this.keyLight) this.keyLight.intensity = 2.1;
+      if (this.stars) this.stars.visible = true;
+      this.bloom.strength = 0.55;
+      this.renderer.toneMappingExposure = 1.05;
+      return;
+    }
+    const c = document.createElement('canvas');
+    c.width = 4; c.height = 256;
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    if (time === 'day') { grad.addColorStop(0, '#3f7fd0'); grad.addColorStop(0.55, '#9cc8ef'); grad.addColorStop(1, '#e8f1f7'); }
+    else { grad.addColorStop(0, '#1d2a5c'); grad.addColorStop(0.5, '#a0507a'); grad.addColorStop(0.8, '#f29a55'); grad.addColorStop(1, '#ffd28a'); }
+    g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.scene.background = tex;
+    (this.scene.fog as THREE.Fog).color.set(time === 'day' ? 0xbcd6ea : 0x8a5a70);
+    if (this.hemi) this.hemi.intensity = time === 'day' ? 1.6 : 1.2;
+    if (this.keyLight) { this.keyLight.intensity = time === 'day' ? 2.8 : 2.0; this.keyLight.color.set(time === 'day' ? 0xffffff : 0xffc38a); }
+    if (this.stars) this.stars.visible = false;
+    this.bloom.strength = time === 'day' ? 0.18 : 0.4;
+    this.renderer.toneMappingExposure = time === 'day' ? 1.0 : 1.05;
+  }
+
+  /** Slow, cinematic orbit around the ground for menus. */
+  setMenu(on: boolean) {
+    this.camMode = on ? 'menu' : 'tv';
+    if (on) { this.mode = 'idle'; this.ball.visible = false; }
+  }
+
+  /** Easy mode bowls a little slower so there is more time to react (1 = normal). */
+  setFlightScale(f: number) {
+    this.flightScale = f;
+  }
+
   /** Starts the run-up. Returns the time (performance.now) the ball reaches the bat. */
   startDelivery(deliveryId: DeliveryId, bowlerKmh: number): { release: number; arrival: number } {
     this.resetPositions();
     this.movers = [];
     this.celebrate = [];
     this.deliveryId = deliveryId;
-    this.flightMs = flightTimeMs(bowlerKmh, DELIVERIES[deliveryId]);
+    this.flightMs = flightTimeMs(bowlerKmh, DELIVERIES[deliveryId]) * this.flightScale;
     this.t0 = performance.now();
     this.release = this.t0 + RUNUP_MS;
     this.arrival = this.release + this.flightMs;
@@ -610,7 +664,24 @@ export class CricketWorld {
 
   // ---------- Frame loop ----------
 
+  /** 2 = full (bloom, shadows, sharp), 1 = no bloom, 0 = low resolution, no shadows. */
+  setQuality(q: number) {
+    this.quality = Math.max(0, Math.min(2, q));
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(this.quality === 2 ? Math.min(dpr, 2) : this.quality === 1 ? Math.min(dpr, 1.25) : 0.75);
+    if (this.keyLight) this.keyLight.castShadow = this.quality >= 1;
+    this.resize(this.size.w, this.size.h);
+  }
+
+  private render() {
+    // Automated tests can pause drawing (the game keeps running) to test timing on slow machines.
+    if ((window as unknown as { __ccNoRender?: boolean }).__ccNoRender) return;
+    if (this.quality === 2) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
   resize(w: number, h: number) {
+    this.size = { w, h };
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
@@ -633,7 +704,7 @@ export class CricketWorld {
     const now = performance.now();
     const dt = Math.min(0.05, this.clock.getDelta());
     if (!this.asset) {
-      this.composer.render();
+      this.render();
       this.raf = requestAnimationFrame(this.tick);
       return;
     }
@@ -737,7 +808,11 @@ export class CricketWorld {
     for (const h of this.all()) h.update(dt);
 
     // Camera
-    if (this.camMode === 'chase' && this.ball.visible) {
+    if (this.camMode === 'menu') {
+      const a = now / 24000;
+      this.camera.position.set(Math.sin(a) * 58, 20 + Math.sin(a * 2.3) * 4, Math.cos(a) * 58);
+      this.lookAt.set(0, 1.5, 0);
+    } else if (this.camMode === 'chase' && this.ball.visible) {
       const b = this.ball.position;
       const want = new THREE.Vector3(b.x * 0.45, Math.max(14, b.y + 12), b.z * 0.45 + (b.z > 0 ? -22 : 22) * 0.4 - 10);
       this.camera.position.lerp(want, 0.06);
@@ -756,7 +831,17 @@ export class CricketWorld {
     // The crowd bounces a little, more after a big moment.
     if (this.crowdTex) this.crowdTex.offset.y = Math.sin(now / (this.shakeUntil > now - 3000 ? 70 : 260)) * 0.004;
 
-    this.composer.render();
+    this.render();
+    // Measure the frame rate and step quality down if the device is struggling.
+    if (this.lastFrame) {
+      this.frameTimes.push(now - this.lastFrame);
+      if (this.frameTimes.length >= 40) {
+        const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
+        if (avg > 38 && this.quality > 0) this.setQuality(this.quality - 1);
+        this.frameTimes = [];
+      }
+    }
+    this.lastFrame = now;
     this.raf = requestAnimationFrame(this.tick);
   };
 
@@ -788,5 +873,6 @@ export class CricketWorld {
       else mat?.dispose();
     });
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 }

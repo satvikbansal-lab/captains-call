@@ -46,7 +46,20 @@ export class StoryStage {
   private manners = new Map<Human, CastMember['manner']>();
   readonly loaded: Promise<void>;
 
-  constructor(canvas: HTMLCanvasElement, env: Env, speaker: CastMember, extras: CastMember[], you: CastMember) {
+  private phone = false;
+  private phoneMesh: THREE.Mesh | null = null;
+  private focusIdx = 0; // 0 = main speaker, 1.. = extras
+
+  /** Who the camera and the talking animation follow: 0 = the main speaker, then the extras in order. */
+  focus(i: number) {
+    this.focusIdx = i;
+  }
+  private focused(): Human | null {
+    return this.focusIdx === 0 ? this.speaker : this.extras[this.focusIdx - 1] ?? this.speaker;
+  }
+
+  constructor(canvas: HTMLCanvasElement, env: Env, speaker: CastMember | null, extras: CastMember[], you: CastMember, opts: { phone?: boolean } = {}) {
+    this.phone = Boolean(opts.phone) || !speaker;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -57,14 +70,23 @@ export class StoryStage {
     this.camera.position.copy(this.camPos);
     this.loaded = loadPlayerAsset('models/player.glb').then((asset) => {
       if (this.disposed) return;
-      this.speaker = new Human(asset, speaker.kit);
-      this.speaker.root.position.set(0, 0, 0);
-      this.speaker.root.rotation.y = 0.35;
-      this.manners.set(this.speaker, speaker.manner);
-      this.scene.add(this.speaker.root);
       this.you = new Human(asset, you.kit);
-      this.you.root.position.set(-0.9, 0, 2.1);
-      this.you.root.rotation.y = Math.PI - 0.4; // facing the speaker
+      if (this.phone || !speaker) {
+        // A phone call: only you are in the room; the caller is a voice.
+        this.you.root.position.set(0, 0, 0);
+        this.you.root.rotation.y = 0.25;
+        this.speaker = this.you;
+        this.phoneMesh = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.15, 0.012), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x3355ff, emissiveIntensity: 0.6 }));
+        this.scene.add(this.phoneMesh);
+      } else {
+        this.speaker = new Human(asset, speaker.kit);
+        this.speaker.root.position.set(0, 0, 0);
+        this.speaker.root.rotation.y = 0.35;
+        this.manners.set(this.speaker, speaker.manner);
+        this.scene.add(this.speaker.root);
+        this.you.root.position.set(-0.9, 0, 2.1);
+        this.you.root.rotation.y = Math.PI - 0.4; // facing the speaker
+      }
       this.scene.add(this.you.root);
       extras.forEach((c, i) => {
         const h = new Human(asset, c.kit);
@@ -199,6 +221,62 @@ export class StoryStage {
         this.poster('RECOVERY', 'Hydrate · stretch · ice', '#2f6f6f', -1, 2.1, -2.99, 2.6, 1);
         break;
       }
+      case 'hotel': {
+        // Hotel room at night: bed, lamp, city lights through the window.
+        this.room('#5b4636', '#2a2f3a', 9, 8);
+        this.lights(0.35, 0.6, 0x9db4ff);
+        this.scene.add(box(2.2, 0.5, 2.0, std('#e7e2d8', 0.9), 2.2, 0.25, -1.4));
+        this.scene.add(box(2.2, 0.7, 0.15, std('#4a3426', 0.6), 2.2, 0.6, -2.45));
+        this.scene.add(box(0.5, 0.55, 0.45, std('#4a3426', 0.6), 0.8, 0.28, -2.1));
+        const lamp = new THREE.PointLight(0xffb060, 5, 6);
+        lamp.position.set(0.8, 1.0, -2.0);
+        this.scene.add(lamp);
+        const city = canvasTex(512, 256, (g) => {
+          g.fillStyle = '#05070f'; g.fillRect(0, 0, 512, 256);
+          for (let i = 0; i < 40; i++) {
+            const x = Math.random() * 512, w = 12 + Math.random() * 30, h = 40 + Math.random() * 160;
+            g.fillStyle = '#0d1424'; g.fillRect(x, 256 - h, w, h);
+            for (let j = 0; j < 20; j++) if (Math.random() < 0.5) { g.fillStyle = Math.random() < 0.7 ? '#ffd27a' : '#9cc6ff'; g.fillRect(x + 2 + Math.random() * (w - 4), 256 - h + Math.random() * h, 2, 3); }
+          }
+        });
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.8), new THREE.MeshBasicMaterial({ map: city }));
+        win.position.set(-1.6, 1.7, -2.94);
+        this.scene.add(win);
+        break;
+      }
+      case 'bus': {
+        // Inside the team bus: rows of seats, windows streaming past.
+        this.room('#2b2b2b', '#1f2933', 3.2, 12, 2.6);
+        this.lights(0.8, 0.9, 0xffffff);
+        for (let i = 0; i < 6; i++) for (const x of [-1.1, 1.1]) {
+          this.scene.add(box(0.9, 0.9, 0.5, std('#1f4fd1', 0.7), x, 0.45, -3 + i * 1.3));
+          this.scene.add(box(0.9, 0.7, 0.12, std('#1f4fd1', 0.7), x, 1.15, -3.2 + i * 1.3));
+        }
+        this.scene.background = new THREE.Color('#0b1220');
+        break;
+      }
+      case 'party': {
+        // Rooftop at night: bar, string lights, coloured light.
+        const f = new THREE.Mesh(new THREE.PlaneGeometry(14, 12), std('#1c1917', 0.5, { metalness: 0.2 }));
+        f.rotation.x = -Math.PI / 2;
+        f.receiveShadow = true;
+        this.scene.add(f);
+        this.scene.background = new THREE.Color('#090616');
+        this.lights(0.35, 0.5, 0xb18cff);
+        this.scene.add(box(4, 1.1, 0.7, std('#3f2a1d', 0.4), 1.5, 0.55, -2.6));
+        for (const [c, x] of [[0xff3ea5, -3], [0x3ec7ff, 0], [0xffc93e, 3]] as [number, number][]) {
+          const l = new THREE.PointLight(c, 12, 9);
+          l.position.set(x, 2.6, -1);
+          this.flashes.push(l);
+          this.scene.add(l);
+        }
+        for (let i = 0; i < 24; i++) {
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffe3a3 }));
+          bulb.position.set(-5 + i * 0.45, 3 - Math.sin((i / 23) * Math.PI) * 0.4, -2.9);
+          this.scene.add(bulb);
+        }
+        break;
+      }
       case 'office': {
         this.room('#3a3a3a', '#5b5f66', 10, 9);
         this.lights(0.6, 1.9, 0xf4f8ff);
@@ -228,20 +306,43 @@ export class StoryStage {
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.elapsedTime;
     const portrait = this.camera.aspect < 1;
-    if (this.speaker && this.you) {
+    if (this.phone && this.you) {
+      this.you.pose = { kind: 'phone', t, talking: this.talking === 'you' };
+      this.you.update(dt);
+      for (const e of this.extras) { e.pose = { kind: 'listen', t }; e.update(dt); }
+      if (this.phoneMesh) {
+        const hand = this.you.handsWorld();
+        this.phoneMesh.position.copy(hand).add(new THREE.Vector3(0, 0.06, 0.02));
+        this.phoneMesh.lookAt(this.camera.position);
+      }
+    } else if (this.speaker && this.you) {
       const manner = (h: Human) => this.manners.get(h);
-      this.speaker.pose = this.talking === 'speaker' ? { kind: 'talk', t, energy: 1 } : manner(this.speaker) === 'shady' ? { kind: 'shady', t } : { kind: 'listen', t };
+      const f = this.focused();
+      for (const h of [this.speaker, ...this.extras]) {
+        h.pose = this.talking === 'speaker' && h === f ? { kind: 'talk', t, energy: 1 } : manner(h) === 'shady' ? { kind: 'shady', t } : { kind: 'listen', t: t + (h === this.speaker ? 0 : 1) };
+      }
       this.you.pose = this.talking === 'you' ? { kind: 'talk', t, energy: 0.8 } : { kind: 'listen', t };
-      for (const e of this.extras) e.pose = manner(e) === 'shady' ? { kind: 'shady', t } : { kind: 'listen', t: t + 1 };
       for (const h of [this.speaker, this.you, ...this.extras]) h.update(dt);
     }
     // Camera cuts: a slow push-in on whoever is talking.
     const drift = Math.sin(t * 0.25) * 0.15;
-    if (this.shot === 'speaker') {
-      this.camPos.set(0.45 + drift, 1.62, portrait ? 2.4 : 1.9);
-      this.camLook.set(0, 1.45, 0);
+    if (this.phone) {
+      const close = this.shot !== 'wide';
+      this.camPos.set(0.5 + drift, 1.6, close ? (portrait ? 2.2 : 1.7) : (portrait ? 4.8 : 3.6));
+      this.camLook.set(0, 1.4, 0);
+    } else if (this.shot === 'speaker') {
+      // Close-up in front of whoever is talking.
+      const h = this.focused();
+      const p = h ? h.root.position : new THREE.Vector3();
+      const ry = h ? h.root.rotation.y : 0.35;
+      const fwd = new THREE.Vector3(Math.sin(ry), 0, Math.cos(ry)), right = new THREE.Vector3(Math.cos(ry), 0, -Math.sin(ry));
+      const d = portrait ? 2.4 : 1.9;
+      this.camPos.copy(p).addScaledVector(fwd, d).addScaledVector(right, 0.3 + drift).setY(1.62);
+      this.camLook.copy(p).setY(1.45);
     } else if (this.shot === 'you') {
-      this.camPos.set(0.85 + drift, 1.66, 0.2); // over the speaker's shoulder
+      const h = this.focused();
+      const p = h ? h.root.position : new THREE.Vector3();
+      this.camPos.set(p.x + 0.85 + drift, 1.66, p.z + 0.2); // over the speaker's shoulder
       this.camLook.set(-0.9, 1.45, 2.1);
     } else {
       this.camPos.set(1.6 + drift, 1.75, portrait ? 6.2 : 4.8);
@@ -251,7 +352,10 @@ export class StoryStage {
     this.look.lerp(this.camLook, 0.06);
     this.camera.lookAt(this.look);
     // Press-room camera flashes.
-    for (const f of this.flashes) f.intensity = Math.random() < 0.015 ? 40 : f.intensity * 0.82;
+    this.flashes.forEach((f, i) => {
+      if (f.color.getHex() === 0xffffff) f.intensity = Math.random() < 0.015 ? 40 : f.intensity * 0.82; // press cameras
+      else f.intensity = 8 + 6 * Math.sin(t * 3 + i * 2); // party lights
+    });
     this.renderer.render(this.scene, this.camera);
     this.raf = requestAnimationFrame(this.tick);
   };
@@ -264,5 +368,6 @@ export class StoryStage {
       if (m.geometry && !(o as THREE.SkinnedMesh).isSkinnedMesh) m.geometry.dispose();
     });
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 }

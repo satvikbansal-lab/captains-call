@@ -34,7 +34,8 @@ export type Pose =
   | { kind: 'signal'; sig: 'six' | 'four' | 'out' | 'wide' | 'noball' | 'notout' }
   | { kind: 'talk'; t: number; energy: number }
   | { kind: 'listen'; t: number }
-  | { kind: 'shady'; t: number };
+  | { kind: 'shady'; t: number }
+  | { kind: 'phone'; t: number; talking: boolean };
 
 type Loco = 'idle' | 'walk' | 'run';
 
@@ -332,6 +333,15 @@ export class Human {
         this.arm('Right', -0.15, -0.05, 1.2);
         this.rot('Spine', X, 0.15);
         this.rot('Head', Y, 0.35 * Math.sin(p.t * 0.9));
+        break;
+      }
+      case 'phone': {
+        // Phone to the right ear, free hand moving when talking.
+        this.arm('Right', 2.3, 0.35, 2.3);
+        this.rot('Head', Z, -0.12);
+        if (p.talking) this.arm('Left', 0.5 + 0.3 * Math.abs(Math.sin(p.t * 4)), 0.1, 0.9);
+        else this.arm('Left', 0.15, 0.05, 0.3);
+        this.rot('Head', X, 0.1 + (p.talking ? 0.05 * Math.sin(p.t * 6) : 0.15));
         break;
       }
       case 'signal': {

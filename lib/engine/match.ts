@@ -7,7 +7,7 @@ import type {
 
 export interface MatchConfig {
   seed: number;
-  target: number;
+  target: number | null;
   ballsLeft: number;
   wicketsInHand: number;
   startOver: number; // e.g. 19 for "last two overs"
@@ -46,7 +46,7 @@ export function createMatch(c: MatchConfig): MatchState {
 }
 
 export function runsNeeded(s: MatchState): number {
-  return Math.max(0, s.target - s.runs);
+  return s.target === null ? 0 : Math.max(0, s.target - s.runs);
 }
 
 /** Bowlers who may bowl the next over: overs left in their quota, and not the previous over's bowler. */
@@ -66,6 +66,8 @@ export interface BallInput {
   shot: ShotInput | null; // null = the batter left it / didn't swing
   momentum?: boolean; // Crowd Momentum power-up active
   grudge?: number; // rival grudge: makes the enforcer more erratic
+  /** Difficulty and form: wider (>1) or narrower (<1) timing windows. */
+  windowScale?: number;
 }
 
 /** Works out what happens off the bat. Pure skill: no randomness here. */
@@ -75,9 +77,10 @@ export function shotOutcome(
   shot: ShotInput | null,
   bowlerKmh: number,
   momentum = false,
+  windowScale = 1,
 ): BallResult {
   const spec = DELIVERIES[deliveryId];
-  const w = timingWindows(bowlerKmh, momentum);
+  const w = timingWindows(bowlerKmh, momentum, windowScale);
   const base = { runsOffBat: 0, extras: 0, ruleRefs: [] as string[] };
 
   const missed = (swung: boolean): BallResult => {
@@ -107,6 +110,22 @@ export function shotOutcome(
   const a = Math.abs(err);
   if (a > w.edge) return missed(true);
   const quality: BallResult['quality'] = a <= w.perfect ? 'perfect' : a <= w.good ? 'good' : 'edge';
+
+  if (shot.defend) {
+    // A forward defensive: soft hands, the ball dies in front of the bat.
+    if (quality === 'edge') {
+      if (err > 0 && (spec.line === 'off' || spec.line === 'wide-off') && spec.bowler === 'pace') {
+        return { ...base, quality, wicket: 'caught behind', fielder: 'keeper', description: 'Pushed at it, thin edge... taken by the keeper!' };
+      }
+      if (err > 0 && spec.hitsStumps && a > (w.good + w.edge) / 2) {
+        return { ...base, quality, wicket: 'bowled', description: 'Late on the defence. It sneaks through and hits the stumps!' };
+      }
+      return { ...base, quality, runsOffBat: 0, description: 'Defended, a little uncertainly. Dot ball.' };
+    }
+    const gap = !fielderNear(field, shot.angle, { deep: false, within: 20 });
+    if (quality === 'perfect' && gap) return { ...base, quality, runsOffBat: 1, description: 'Soft hands, dropped into the gap. Quick single.' };
+    return { ...base, quality, runsOffBat: 0, description: 'Solid defence. Dot ball.' };
+  }
 
   if (quality === 'edge') {
     const thin = a > (w.good + w.edge) / 2;
@@ -208,7 +227,7 @@ export function bowlBall(s: MatchState, input: BallInput): { state: MatchState; 
   }
   const executionOff = rng() < spec.wideRisk * erratic;
 
-  const off = shotOutcome(input.deliveryId, input.field, input.shot, bowler.kmh, input.momentum);
+  const off = shotOutcome(input.deliveryId, input.field, input.shot, bowler.kmh, input.momentum, input.windowScale ?? 1);
   const result: BallResult = { ...off, ruleRefs: [...ruleRefs, ...off.ruleRefs] };
 
   // Wide: the ball drifted out of reach (or over head height) and the batter didn't hit it.
@@ -323,6 +342,10 @@ function completeLegalBall(s: MatchState): MatchState {
 
 function checkResult(s: MatchState): MatchState {
   if (s.pendingReview) return s;
+  if (s.target === null) {
+    // Batting first: the innings simply ends.
+    return s.wicketsInHand <= 0 || s.ballsLeft <= 0 ? { ...s, status: 'complete' } : s;
+  }
   if (s.runs >= s.target) return { ...s, status: 'won' };
   if (s.wicketsInHand <= 0) return { ...s, status: 'lost' };
   if (s.ballsLeft <= 0) return { ...s, status: s.runs === s.target - 1 ? 'tied' : 'lost' };

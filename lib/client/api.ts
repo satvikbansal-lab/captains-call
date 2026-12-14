@@ -45,3 +45,8 @@ export async function fetchCommentary(moment: string, situation: string): Promis
   const r = await post<{ line: string | null }>('/api/commentary', { moment, situation }, 3000);
   return r?.line ?? null;
 }
+
+export async function fetchScene(body: import('@/lib/ai/scene').SceneRequest): Promise<{ lines: { who: string; text: string }[]; source: 'ai' | 'rules' }> {
+  const r = await post<{ lines: { who: string; text: string }[]; source: 'ai' | 'rules' }>('/api/scene', body, 6000);
+  return r ?? { lines: body.lines, source: 'rules' };
+}

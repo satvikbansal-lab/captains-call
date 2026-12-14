@@ -14,7 +14,7 @@ export interface DeliverySpec {
   /** Multiplier on the bowler's speed (a slower ball is ~0.72). */
   speedFactor: number;
   /** Slower ball / googly: the ball looks normal early, then changes late. */
-  deceptive?: 'slower' | 'turn-in';
+  deceptive?: 'slower' | 'turn-in' | 'swing-away';
   /** Would it hit the stumps if the batter missed? */
   hitsStumps: boolean;
   /** Pitched outside leg stump: never LBW. */
@@ -71,6 +71,11 @@ export const DELIVERIES: Record<DeliveryId, DeliverySpec> = {
     deceptive: 'turn-in', hitsStumps: true, best: [[-75, -20]], ok: [[-20, 15]], loftable: true, wideRisk: 0.02,
     short: 'The wrong-un, turning back into the batter',
   },
+  outswinger: {
+    id: 'outswinger', label: 'Outswinger', bowler: 'pace', length: 'good', line: 'off', speedFactor: 0.97,
+    deceptive: 'swing-away', hitsStumps: false, best: [[-10, 30]], ok: [[30, 70]], loftable: false, wideRisk: 0.04,
+    short: 'Swinging late away from the bat',
+  },
   'quicker-ball': {
     id: 'quicker-ball', label: 'Quicker ball', bowler: 'spin', length: 'full', line: 'pads', speedFactor: 1.15,
     hitsStumps: false, pitchedOutsideLeg: true, best: [[-80, -25]], ok: [[-25, 15]], loftable: false, wideRisk: 0.04,
@@ -104,8 +109,8 @@ export function deliverySpeed(bowlerKmh: number, spec: DeliverySpec): number {
  * Based on the speed the batter judges from the run-up (the bowler's normal pace),
  * which is what makes a slower ball dangerous.
  */
-export function timingWindows(bowlerKmh: number, momentum = false) {
-  const scale = Math.pow(140 / bowlerKmh, 0.7) * (momentum ? 1.3 : 1);
+export function timingWindows(bowlerKmh: number, momentum = false, windowScale = 1) {
+  const scale = Math.pow(140 / bowlerKmh, 0.7) * (momentum ? 1.3 : 1) * windowScale;
   return { perfect: 55 * scale, good: 120 * scale, edge: 185 * scale };
 }
 

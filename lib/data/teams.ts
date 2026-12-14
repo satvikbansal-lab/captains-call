@@ -15,7 +15,7 @@ export interface Coach {
 }
 
 export interface RivalTeam {
-  id: 'sa' | 'eng' | 'aus';
+  id: string;
   nation: string;
   short: string;
   colours: { primary: string; secondary: string };

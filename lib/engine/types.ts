@@ -28,7 +28,8 @@ export type DeliveryId =
   | 'slower-ball'
   | 'flighted'
   | 'googly'
-  | 'quicker-ball';
+  | 'quicker-ball'
+  | 'outswinger';
 
 export type FieldPositionId =
   | 'slip'
@@ -58,8 +59,10 @@ export interface ShotInput {
   angle: number;
   /** Long swipe = lofted shot, short swipe = along the ground. */
   lofted: boolean;
-  /** Milliseconds between the swipe and the ball reaching the bat. Negative = early, positive = late. */
+  /** Milliseconds between the shot and the ball reaching the bat. Negative = early, positive = late. */
   timingErrMs: number;
+  /** A forward defensive: safe, soft hands, rarely more than a single. */
+  defend?: boolean;
 }
 
 export type HowOut = 'bowled' | 'caught' | 'caught behind' | 'lbw' | 'run out';
@@ -100,11 +103,13 @@ export interface BallRecord {
   result: BallResult;
 }
 
-export type MatchStatus = 'live' | 'won' | 'lost' | 'tied';
+/** 'complete' = a first innings that has ended (no target to chase). */
+export type MatchStatus = 'live' | 'won' | 'lost' | 'tied' | 'complete';
 
 export interface MatchState {
   seed: number;
-  target: number;
+  /** Runs needed to win, or null when batting first. */
+  target: number | null;
   runs: number;
   wicketsInHand: number;
   ballsLeft: number; // legal balls left

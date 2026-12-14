@@ -2,13 +2,13 @@ import { DELIVERIES, PACE_DELIVERIES, SPIN_DELIVERIES } from '@/lib/engine/deliv
 import { POSITION_BY_ID, repairField } from '@/lib/engine/field';
 import type { PlayHistory } from '@/lib/engine/match';
 import type { Bowler, DeliveryId, Field, FieldPositionId } from '@/lib/engine/types';
-import { RIVALS, type RivalTeam } from '@/lib/data/teams';
+import { teamById } from '@/lib/career/world';
 
 // The rule-based rival coach. Used when no API key is set, or when the AI call
 // fails or is too slow. It still reads the player's history, so it adapts too.
 
 export interface CoachRequest {
-  rivalId: RivalTeam['id'];
+  rivalId: string;
   level: number;
   needBowler: boolean;
   eligibleBowlerIds: string[];
@@ -17,6 +17,8 @@ export interface CoachRequest {
   totalOvers: number;
   legalBallsThisOver: number;
   runsNeeded: number;
+  /** Batting first: no target yet (runsNeeded is then the runs to reach a par score). */
+  firstInnings?: boolean;
   ballsLeft: number;
   wicketsInHand: number;
   freeHit: boolean;
@@ -39,24 +41,14 @@ export interface CoachPlan {
   repaired?: string;
 }
 
-const FIELD_FOR: Record<DeliveryId, Field> = {
-  yorker: ['long-off', 'long-on', 'deep-midwicket', 'deep-square', 'third-man', 'cover', 'point', 'mid-off', 'short-fine'],
-  'wide-yorker': ['third-man', 'deep-point', 'deep-cover', 'long-off', 'deep-midwicket', 'short-third', 'point', 'cover', 'mid-on'],
-  'good-length': ['long-off', 'long-on', 'deep-midwicket', 'deep-cover', 'third-man', 'point', 'mid-off', 'square-leg', 'short-fine'],
-  short: ['deep-square', 'fine-leg', 'deep-midwicket', 'long-on', 'third-man', 'point', 'cover', 'mid-off', 'short-fine'],
-  bouncer: ['deep-square', 'fine-leg', 'deep-midwicket', 'long-on', 'third-man', 'point', 'cover', 'mid-off', 'short-fine'],
-  'slower-ball': ['long-off', 'long-on', 'deep-midwicket', 'deep-cover', 'deep-square', 'point', 'mid-off', 'mid-on', 'short-fine'],
-  flighted: ['long-on', 'long-off', 'deep-midwicket', 'deep-square', 'deep-cover', 'point', 'cover', 'mid-off', 'short-fine'],
-  googly: ['deep-midwicket', 'deep-square', 'long-on', 'long-off', 'deep-cover', 'midwicket', 'cover', 'point', 'short-fine'],
-  'quicker-ball': ['deep-square', 'deep-midwicket', 'long-on', 'fine-leg', 'deep-cover', 'midwicket', 'cover', 'mid-off', 'point'],
-};
+import { FIELD_FOR } from '@/lib/engine/presets';
 
 const ZONE_DEEP: Record<string, FieldPositionId> = {
   straight: 'long-on', cover: 'deep-cover', point: 'deep-point', 'behind point': 'third-man',
   midwicket: 'deep-midwicket', 'square leg': 'deep-square', 'fine leg': 'fine-leg',
 };
 
-function pickBowler(req: CoachRequest, team: RivalTeam): Bowler {
+function pickBowler(req: CoachRequest, team: ReturnType<typeof teamById>): Bowler {
   const eligible = team.bowlers.filter((b) => req.eligibleBowlerIds.includes(b.id));
   const h = req.history;
   const oversLeft = Math.ceil(req.ballsLeft / 6);
@@ -71,7 +63,7 @@ function pickBowler(req: CoachRequest, team: RivalTeam): Bowler {
   return eligible.sort((a, b) => score(b) - score(a))[0];
 }
 
-function pickDelivery(req: CoachRequest, team: RivalTeam, bowler: Bowler): { id: DeliveryId; reason: string } {
+function pickDelivery(req: CoachRequest, team: ReturnType<typeof teamById>, bowler: Bowler): { id: DeliveryId; reason: string } {
   const h = req.history;
   const nick = team.coach.nickname;
   const options = bowler.type === 'pace' ? PACE_DELIVERIES : SPIN_DELIVERIES;
@@ -95,7 +87,8 @@ function pickDelivery(req: CoachRequest, team: RivalTeam, bowler: Bowler): { id:
     'The Showman': ['bouncer', 'slower-ball', 'yorker', 'short', 'slower-ball', 'wide-yorker'],
     'The Professor': ['yorker', 'wide-yorker', 'slower-ball', 'good-length', 'yorker', 'bouncer'],
   };
-  let id = rotations[nick][req.ballIndex % 6];
+  const plan = rotations[nick] ?? ['good-length', 'yorker', 'short', 'slower-ball', 'wide-yorker', 'bouncer'];
+  let id = plan[req.ballIndex % 6];
   if (DELIVERIES[id].isBouncer && !bouncerOk) id = 'yorker';
   if (!options.includes(id)) id = options[0];
   return { id, reason: `No clear weakness yet, so stick to the plan: ${DELIVERIES[id].label.toLowerCase()}.` };
@@ -120,7 +113,7 @@ function pickField(req: CoachRequest, deliveryId: DeliveryId): { field: Field; r
 }
 
 export function ruleBasedCoach(req: CoachRequest): CoachPlan {
-  const team = RIVALS[req.rivalId];
+  const team = teamById(req.rivalId);
   const bowler = req.needBowler || !req.currentBowlerId
     ? pickBowler(req, team)
     : team.bowlers.find((b) => b.id === req.currentBowlerId)!;

@@ -59,3 +59,17 @@ describe('without an API key', () => {
     expect(r.explanation).toContain('bouncer');
   });
 });
+
+import { validSceneLines } from '@/lib/ai/scene';
+describe('AI scene validation', () => {
+  const allowed = new Set(['narrator', 'kabir', 'raghav']);
+  it('accepts well-formed lines from the cast', () => {
+    expect(validSceneLines([{ who: 'kabir', text: 'Heads up.' }, { who: 'narrator', text: 'The bus goes quiet.' }], allowed)).toHaveLength(2);
+  });
+  it('rejects unknown speakers, empty or overlong lines', () => {
+    expect(validSceneLines([{ who: 'virat', text: 'Hello' }], allowed)).toBeNull();
+    expect(validSceneLines([{ who: 'kabir', text: '' }], allowed)).toBeNull();
+    expect(validSceneLines([{ who: 'kabir', text: 'x'.repeat(400) }], allowed)).toBeNull();
+    expect(validSceneLines('nope', allowed)).toBeNull();
+  });
+});
