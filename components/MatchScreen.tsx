@@ -6,7 +6,7 @@ import StoryScreen from './StoryScreen';
 import type { CoachPlan, CoachRequest } from '@/lib/ai/fallbackCoach';
 import type { UmpireReply } from '@/lib/ai/umpire';
 import { fetchCoachPlan, fetchCommentary, fetchUmpire } from '@/lib/client/api';
-import { speak } from '@/lib/client/device';
+import { say, startAudio } from '@/lib/client/audio';
 import { DELIVERIES } from '@/lib/engine/deliveries';
 import {
   batterName, bowlBall, bowlerById, confirmLbw, createMatch, eligibleBowlers, playHistorySummary,
@@ -139,7 +139,7 @@ export default function MatchScreen(props: Props) {
     setComment(null);
     setReviewNote(null);
     setPhase('ready');
-    if (plan?.sledge) speak(plan.sledge, rival.coach.voiceLang, props.voice);
+    if (plan?.sledge) say(plan.sledge, { lang: rival.coach.voiceLang, pitch: 0.9, rate: 1.0 });
   }
 
   // The batter has played (or left) the ball: the engine decides what happened.
@@ -255,6 +255,7 @@ export default function MatchScreen(props: Props) {
           deliveryId={plan?.deliveryId ?? null}
           bowlerKmh={shownBowler?.kmh ?? 140}
           bowlerName={shownBowler?.name ?? ''}
+          rivalVoiceLang={rival.coach.voiceLang}
           active={phase === 'bowling'}
           momentum={momentum}
           record={replaying ? last : null}
@@ -288,7 +289,7 @@ export default function MatchScreen(props: Props) {
           <div className="bubble">“{plan.sledge}”<small>{bowler.name}, {rival.nation}</small></div>
         )}
         {phase === 'ready' && plan && (
-          <button className="face-btn" onClick={() => setPhase('bowling')}>TAP TO FACE</button>
+          <button className="face-btn" onClick={() => { startAudio(); setPhase('bowling'); }}>TAP TO FACE</button>
         )}
       </div>
 
@@ -320,7 +321,7 @@ export default function MatchScreen(props: Props) {
                   {props.momentumAvailable && momentumOver === null && (
                     <button className="btn secondary" onClick={() => setMomentumOver(match.overNumber)}>Crowd Momentum</button>
                   )}
-                  <button className="btn" onClick={beginOver}>Play on</button>
+                  <button className="btn" onClick={() => { startAudio(); beginOver(); }}>Play on</button>
                 </div>
               </>
             )}

@@ -5,6 +5,7 @@ import { timingWindows } from '@/lib/engine/deliveries';
 import { POSITION_BY_ID } from '@/lib/engine/field';
 import type { BallRecord, DeliveryId, Field, ShotInput } from '@/lib/engine/types';
 import type { CricketWorld, Colours } from '@/lib/three/world';
+import { batCrack, padThud, roar, say, startAudio, stumpsHit, VOICES } from '@/lib/client/audio';
 
 // The 3D stadium plus the batting controls, in the style of broadcast cricket
 // games: pick a direction on the shot pad, then tap GROUND or LOFT as the ball
@@ -18,6 +19,7 @@ export interface StadiumProps {
   deliveryId: DeliveryId | null;
   bowlerKmh: number;
   bowlerName: string;
+  rivalVoiceLang: string;
   active: boolean; // run-up starts when this turns true
   momentum: boolean;
   record: BallRecord | null; // set after the engine resolves the ball
@@ -36,6 +38,7 @@ export default function Stadium(p: StadiumProps) {
   const [phase, setPhase] = useState<'idle' | 'runup' | 'flight' | 'played'>('idle');
   const [chip, setChip] = useState<{ text: string; colour: string; pos: number } | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
+  const [shout, setShout] = useState<{ who: string; text: string } | null>(null);
   const timing = useRef({ arrival: 0, release: 0, done: true });
   const cb = useRef({ onResolve: p.onResolve, onAnimated: p.onAnimated });
   cb.current = { onResolve: p.onResolve, onAnimated: p.onAnimated };
@@ -56,7 +59,7 @@ export default function Stadium(p: StadiumProps) {
       fit();
       ro = new ResizeObserver(fit);
       ro.observe(wrapRef.current!);
-      setReady(true);
+      world.loaded.then(() => { if (!cancelled) setReady(true); });
     });
     return () => {
       cancelled = true;
@@ -84,6 +87,7 @@ export default function Stadium(p: StadiumProps) {
     setPhase('idle');
     setChip(null);
     setBanner(null);
+    setShout(null);
     timing.current.done = true;
     worldRef.current?.settle();
   }, [p.ballKey]);
@@ -111,11 +115,37 @@ export default function Stadium(p: StadiumProps) {
   useEffect(() => {
     if (!p.record || !worldRef.current) return;
     setBanner(bannerFor(p.record));
+    reactTo(p.record);
     worldRef.current.playOutcome(p.record).then(() => cb.current.onAnimated());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.record]);
 
+  /** Players shout, the umpire calls, the crowd reacts and the commentator speaks. */
+  function reactTo(rec: BallRecord) {
+    const r = rec.result;
+    const delay = Math.max(0, timing.current.arrival - performance.now());
+    const rival = { lang: p.rivalVoiceLang, pitch: 0.9, rate: 1.05 };
+    const bowler = p.bowlerName.split(' ')[0];
+    let line: { who: string; text: string; voice: typeof rival } | null = null;
+    if (r.extraType === 'wide') line = { who: 'Umpire', text: 'Wide ball.', voice: VOICES.umpire };
+    else if (r.extraType === 'no-ball') line = { who: 'Umpire', text: 'No ball! Free hit.', voice: VOICES.umpire };
+    else if (r.lbw) { line = { who: bowler, text: 'Howzat?!', voice: { ...rival, pitch: 1.1, rate: 1.2 } }; window.setTimeout(padThud, delay); }
+    else if (r.wicket === 'bowled') { line = { who: bowler, text: 'Yesss! Get out of here!', voice: rival }; window.setTimeout(() => { stumpsHit(); roar(0.9); }, delay + 160); }
+    else if (r.wicket) { line = { who: bowler, text: 'Catch it! Catch it! Yesss!', voice: { ...rival, rate: 1.2 } }; window.setTimeout(() => roar(0.9), delay + 900); }
+    else if (r.runsOffBat === 6) window.setTimeout(() => roar(1), delay + 600);
+    else if (r.runsOffBat === 4) window.setTimeout(() => roar(0.65), delay + 900);
+    else if (r.runsOffBat >= 1) line = { who: 'You', text: ['', 'Yes! One!', 'Two! Come on, two!', 'Push! Three!'][Math.min(3, r.runsOffBat)], voice: VOICES.you };
+    if (line) {
+      const l = line;
+      window.setTimeout(() => { setShout({ who: l.who, text: l.text }); say(l.text, l.voice); }, delay + 250);
+    }
+    // Commentator, after the shout.
+    const call = r.description.replace(/\s+/g, ' ');
+    window.setTimeout(() => say(call, VOICES.commentator, { queue: true }), delay + (line ? 1300 : 500));
+  }
+
   function play(lofted: boolean) {
+    startAudio();
     if (timing.current.done || phase === 'idle' || phase === 'played') return;
     const now = performance.now();
     const shot: ShotInput = { angle, lofted, timingErrMs: now - timing.current.arrival };
@@ -127,6 +157,7 @@ export default function Stadium(p: StadiumProps) {
     const label = a <= w.perfect ? 'PERFECT TIMING' : a <= w.good ? (shot.timingErrMs < 0 ? 'GOOD · EARLY' : 'GOOD · LATE') : shot.timingErrMs < 0 ? 'TOO EARLY' : 'TOO LATE';
     const colour = a <= w.perfect ? '#3ddc84' : a <= w.good ? '#ffcf4a' : '#ff5a4f';
     const pos = Math.max(0, Math.min(1, 0.5 + shot.timingErrMs / (2 * w.edge)));
+    if (a <= w.edge) batCrack(a <= w.perfect ? 1 : a <= w.good ? 0.7 : 0.35, Math.max(0, -shot.timingErrMs));
     setChip({ text: `${label} ${shot.timingErrMs > 0 ? '+' : ''}${Math.round(shot.timingErrMs)}ms`, colour, pos });
     cb.current.onResolve(shot);
   }
@@ -147,8 +178,9 @@ export default function Stadium(p: StadiumProps) {
   return (
     <div className="stadium" ref={wrapRef}>
       <canvas ref={canvasRef} className="stadium-canvas" />
-      {!ready && <div className="stadium-loading">Loading the stadium…</div>}
+      {!ready && <div className="stadium-loading">Loading players and stadium…</div>}
       {banner && <div className={`banner ${banner.tone}`}>{banner.text}</div>}
+      {shout && <div className="shout"><b>{shout.who}:</b> “{shout.text}”</div>}
       {chip && (
         <div className="timing">
           <div className="timing-label" style={{ color: chip.colour }}>{chip.text}</div>

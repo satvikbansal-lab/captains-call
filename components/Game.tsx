@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import MatchScreen, { type MatchSummary } from './MatchScreen';
 import StoryScreen from './StoryScreen';
 import { loadBest, saveBest } from '@/lib/client/device';
+import { setSound, startAudio } from '@/lib/client/audio';
 import {
   applyChoice, cardsFor, ending, nextVisibleCard, START_METERS, STORY, type Choice, type Ending, type Meters, type StoryCard, type StoryFlags,
 } from '@/lib/data/story';
@@ -56,6 +57,7 @@ export default function Game() {
   useEffect(() => setBest(loadBest()), []);
 
   function startCampaign() {
+    startAudio();
     setMeters(START_METERS);
     setFlags(START_FLAGS);
     setChoices([]);
@@ -104,7 +106,7 @@ export default function Game() {
       <div className="brand">Captain&apos;s <span>Call</span></div>
       <div className="row" style={{ flex: 'none', gap: 6 }}>
         <span className="meter">Score <b>{score}</b></span>
-        <button className="icon-btn" onClick={() => setVoice((v) => !v)} aria-label="Toggle voices">{voice ? '🔊' : '🔇'}</button>
+        <button className="icon-btn" onClick={() => setVoice((v) => { setSound(!v); return !v; })} aria-label="Toggle sound and voices">{voice ? '🔊' : '🔇'}</button>
       </div>
     </div>
   );

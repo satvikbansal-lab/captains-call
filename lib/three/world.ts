@@ -6,9 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { DELIVERIES, flightTimeMs } from '@/lib/engine/deliveries';
 import { POSITION_BY_ID } from '@/lib/engine/field';
 import type { BallRecord, DeliveryId, Field, FieldPositionId, ShotInput } from '@/lib/engine/types';
-import {
-  appealPose, bowlPose, makePlayer, neutralPose, readyPose, runPose, stancePose, swingPose, type Rig,
-} from './player';
+import { Human, loadPlayerAsset, type Kit } from './human';
 import { boardTexture, crowdTexture, glowTexture, grassBumpTexture, grassTexture, pitchTexture, skyTexture } from './textures';
 
 // The 3D match view: a floodlit stadium shot from the TV camera behind the bowler.
@@ -30,7 +28,7 @@ const BALL_SCALE = 2.6; // drawn larger than life so it reads on a phone
 
 export interface Colours { shirt: string; trousers: string; cap?: string }
 
-type Mover = { rig: Rig; from: THREE.Vector3; to: THREE.Vector3; start: number; dur: number; face?: THREE.Vector3 };
+type Mover = { rig: Human; from: THREE.Vector3; to: THREE.Vector3; start: number; dur: number; face?: THREE.Vector3 };
 
 export class CricketWorld {
   readonly renderer: THREE.WebGLRenderer;
@@ -40,12 +38,18 @@ export class CricketWorld {
   private trail: THREE.Line;
   private trailPts: THREE.Vector3[] = [];
   private marker: THREE.Mesh;
-  private bowler!: Rig;
-  private batter!: Rig;
-  private nonStriker!: Rig;
-  private keeper!: Rig;
-  private umpire!: Rig;
-  private fielders = new Map<FieldPositionId, Rig>();
+  private bowler!: Human;
+  private batter!: Human;
+  private nonStriker!: Human;
+  private keeper!: Human;
+  private umpire!: Human;
+  private fielders = new Map<FieldPositionId, Human>();
+  private asset: Awaited<ReturnType<typeof loadPlayerAsset>> | null = null;
+  private pendingField: Field | null = null;
+  private umpireSignal: { sig: 'six' | 'four' | 'out' | 'wide' | 'noball' | 'notout'; at: number } | null = null;
+  private clock = new THREE.Clock();
+  /** Resolves once the player models have loaded. */
+  readonly loaded: Promise<void>;
   private fieldGroup = new THREE.Group();
   private stumps: THREE.Mesh[] = [];
   private bails: THREE.Mesh[] = [];
@@ -75,7 +79,7 @@ export class CricketWorld {
   private outcomeStart = 0;
   private outcomeDur = 0;
   private outcomeDone: (() => void) | null = null;
-  private celebrate: { rig: Rig; start: number }[] = [];
+  private celebrate: { rig: Human; start: number }[] = [];
   private stumpsHit = 0;
   private camMode: 'tv' | 'chase' = 'tv';
   private tvPos = new THREE.Vector3(0, 5.0, -22);
@@ -112,7 +116,11 @@ export class CricketWorld {
     this.scene.add(this.marker);
 
     this.scene.add(this.fieldGroup);
-    this.buildPlayers();
+    this.loaded = loadPlayerAsset('models/player.glb').then((asset) => {
+      this.asset = asset;
+      this.buildPlayers();
+      if (this.pendingField) this.setField(this.pendingField);
+    });
 
     // Post-processing: floodlight glare / bloom, like a night match on TV.
     this.composer = new EffectComposer(this.renderer);
@@ -259,40 +267,50 @@ export class CricketWorld {
     return m;
   }
 
-  private addRig(rig: Rig) {
-    rig.root.add(this.shadowBlob());
-    return rig;
+  private human(kit: Kit): Human {
+    const h = new Human(this.asset!, kit);
+    h.root.add(this.shadowBlob());
+    return h;
+  }
+
+  private all(): Human[] {
+    if (!this.asset) return [];
+    return [this.bowler, this.batter, this.nonStriker, this.keeper, this.umpire, ...this.fielders.values()];
   }
 
   private buildPlayers() {
+    if (!this.asset) return;
     for (const r of [this.bowler, this.batter, this.nonStriker, this.keeper, this.umpire]) if (r) this.scene.remove(r.root);
     const fk = this.fieldingKit, bk = this.battingKit;
-    this.bowler = this.addRig(makePlayer({ shirt: fk.shirt, trousers: fk.trousers, skin: '#8d5524', backName: this.bowlerName, backNumber: this.bowlerNumber }));
-    this.batter = this.addRig(makePlayer({ shirt: bk.shirt, trousers: bk.trousers, skin: '#c68642', helmet: true, pads: true, bat: true, gloves: '#f5f5f5' }));
-    this.nonStriker = this.addRig(makePlayer({ shirt: bk.shirt, trousers: bk.trousers, skin: '#a86b3c', helmet: true, pads: true, bat: true, gloves: '#f5f5f5' }));
-    this.keeper = this.addRig(makePlayer({ shirt: fk.shirt, trousers: fk.trousers, skin: '#e0ac69', pads: true, gloves: '#f3d36b', cap: fk.cap ?? fk.shirt }));
-    this.umpire = this.addRig(makePlayer({ shirt: '#f0f0f0', trousers: '#222222', skin: '#e0ac69', cap: '#f0f0f0' }));
+    this.bowler = this.human({ shirt: fk.shirt, trousers: fk.trousers, skin: '#8d5524', cap: fk.cap ?? fk.shirt, backName: this.bowlerName, backNumber: this.bowlerNumber });
+    this.batter = this.human({ shirt: bk.shirt, trousers: bk.trousers, skin: '#c68642', helmet: true, pads: true, bat: true, gloves: '#f5f5f5' });
+    this.nonStriker = this.human({ shirt: bk.shirt, trousers: bk.trousers, skin: '#a86b3c', helmet: true, pads: true, bat: true, gloves: '#f5f5f5' });
+    this.keeper = this.human({ shirt: fk.shirt, trousers: fk.trousers, skin: '#e0ac69', pads: true, gloves: '#f3d36b', cap: fk.cap ?? fk.shirt });
+    this.umpire = this.human({ shirt: '#f2f2f2', trousers: '#1e1e1e', skin: '#e0ac69', cap: '#f2f2f2', shoes: '#1e1e1e' });
     for (const r of [this.bowler, this.batter, this.nonStriker, this.keeper, this.umpire]) this.scene.add(r.root);
     this.resetPositions();
   }
 
   private resetPositions() {
+    if (!this.asset) return;
     this.bowler.root.position.set(-1.1, 0, -26);
     this.bowler.root.rotation.y = 0;
-    neutralPose(this.bowler);
+    this.bowler.pose = { kind: 'none' };
+    this.bowler.setLoco('idle');
     this.batter.root.position.set(-0.32, 0, BAT_Z + 0.25);
     this.batter.root.rotation.y = Math.PI / 2; // side-on, chest to the off side
-    stancePose(this.batter);
+    this.batter.pose = { kind: 'stance', lift: 0 };
     this.nonStriker.root.position.set(1.3, 0, -9.4);
     this.nonStriker.root.rotation.y = 0;
-    neutralPose(this.nonStriker);
+    this.nonStriker.pose = { kind: 'none' };
+    this.nonStriker.setLoco('idle');
     this.keeper.root.position.set(0.2, 0, STUMPS_Z + 2.3);
     this.keeper.root.rotation.y = Math.PI;
-    readyPose(this.keeper, 0.6);
+    this.keeper.pose = { kind: 'keeper' };
     this.umpire.root.position.set(-1.7, 0, -11.8);
-    neutralPose(this.umpire);
-    this.umpire.armL.rotation.z = 0.15;
-    this.umpire.armR.rotation.z = -0.15;
+    this.umpire.root.rotation.y = 0;
+    this.umpire.pose = { kind: 'none' };
+    this.umpireSignal = null;
     this.stumps.forEach((s, i) => { s.position.set([-0.114, 0, 0.114][i], 0.355, STUMPS_Z); s.rotation.set(0, 0, 0); });
     this.bails.forEach((b, i) => { b.position.set([-0.057, 0.057][i], 0.72, STUMPS_Z); b.rotation.set(0, 0, 0); });
     this.stumpsHit = 0;
@@ -324,6 +342,7 @@ export class CricketWorld {
   }
 
   setField(field: Field) {
+    if (!this.asset) { this.pendingField = field; return; }
     // Remove fielders no longer needed, add new ones; existing ones jog to their new spot.
     for (const [id, rig] of this.fielders) {
       if (!field.includes(id)) { this.fieldGroup.remove(rig.root); this.fielders.delete(id); }
@@ -332,7 +351,7 @@ export class CricketWorld {
       const target = CricketWorld.fieldPos(id);
       let rig = this.fielders.get(id);
       if (!rig) {
-        rig = this.addRig(makePlayer({ shirt: this.fieldingKit.shirt, trousers: this.fieldingKit.trousers, skin: ['#8d5524', '#c68642', '#e0ac69', '#f1c27d'][this.fielders.size % 4], cap: this.fieldingKit.cap ?? this.fieldingKit.shirt }));
+        rig = this.human({ shirt: this.fieldingKit.shirt, trousers: this.fieldingKit.trousers, skin: ['#8d5524', '#c68642', '#e0ac69', '#f1c27d'][this.fielders.size % 4], cap: this.fieldingKit.cap ?? this.fieldingKit.shirt });
         rig.root.position.copy(target);
         this.fielders.set(id, rig);
         this.fieldGroup.add(rig.root);
@@ -340,15 +359,15 @@ export class CricketWorld {
         this.moveTo(rig, target, 700);
       }
       this.face(rig, new THREE.Vector3(0, 0, BAT_Z));
-      readyPose(rig, 0.25);
+      rig.pose = { kind: 'none' };
     }
   }
 
-  private face(rig: Rig, p: THREE.Vector3) {
+  private face(rig: Human, p: THREE.Vector3) {
     rig.root.rotation.y = Math.atan2(p.x - rig.root.position.x, p.z - rig.root.position.z);
   }
 
-  private moveTo(rig: Rig, to: THREE.Vector3, dur: number, face?: THREE.Vector3) {
+  private moveTo(rig: Human, to: THREE.Vector3, dur: number, face?: THREE.Vector3) {
     this.movers = this.movers.filter((m) => m.rig !== rig);
     this.movers.push({ rig, from: rig.root.position.clone(), to: to.clone(), start: performance.now(), dur, face });
   }
@@ -528,6 +547,12 @@ export class CricketWorld {
       path = (t) => this.deliveryPos(this.arrival + t);
     }
 
+    // The umpire signals the result.
+    const sig = r.extraType === 'wide' ? 'wide' : r.extraType === 'no-ball' ? 'noball'
+      : r.lbw ? (r.lbw.onFieldOut ? 'out' : 'notout') : r.wicket ? 'out'
+      : r.runsOffBat === 6 ? 'six' : r.runsOffBat === 4 ? 'four' : null;
+    this.umpireSignal = sig ? { sig, at: startAt + (sig === 'six' || sig === 'four' ? 1400 : 700) } : null;
+
     // Big moments get a slow-motion start and a camera jolt, like a TV replay.
     const big = r.runsOffBat === 6 || r.wicket === 'bowled' || (!!r.wicket && !!r.fielder && r.fielder !== 'keeper');
     this.slowmo = big ? { from: 0, until: 900, factor: 0.4 } : null;
@@ -550,8 +575,8 @@ export class CricketWorld {
     return new THREE.Vector3(p.x, 1.3, p.z);
   }
 
-  private nearestFielder(dir: THREE.Vector3): { rig: Rig; pos: THREE.Vector3 } | null {
-    let best: { rig: Rig; pos: THREE.Vector3 } | null = null;
+  private nearestFielder(dir: THREE.Vector3): { rig: Human; pos: THREE.Vector3 } | null {
+    let best: { rig: Human; pos: THREE.Vector3 } | null = null;
     let bestAng = 0.45; // ~26 degrees
     for (const rig of this.fielders.values()) {
       const v = rig.root.position.clone().sub(new THREE.Vector3(0, 0, BAT_Z));
@@ -606,6 +631,12 @@ export class CricketWorld {
   private tick = () => {
     if (this.disposed) return;
     const now = performance.now();
+    const dt = Math.min(0.05, this.clock.getDelta());
+    if (!this.asset) {
+      this.composer.render();
+      this.raf = requestAnimationFrame(this.tick);
+      return;
+    }
 
     // Movers (fielders, runners)
     for (const m of this.movers) {
@@ -615,9 +646,12 @@ export class CricketWorld {
       if (moving) {
         const dir = m.to.clone().sub(m.from);
         m.rig.root.rotation.y = Math.atan2(dir.x, dir.z);
-        runPose(m.rig, now / 70, Math.min(1, m.from.distanceTo(m.to) / 4));
-      } else if (m.face) {
-        this.face(m.rig, m.face);
+        const speed = m.from.distanceTo(m.to) / (m.dur / 1000); // m/s
+        if (speed > 2.2) m.rig.setLoco('run', Math.min(1.6, Math.max(0.8, speed / 6)));
+        else m.rig.setLoco('walk', Math.max(0.6, speed / 1.4));
+      } else {
+        m.rig.setLoco('idle');
+        if (m.face) this.face(m.rig, m.face);
       }
     }
     this.movers = this.movers.filter((m) => now - m.start < m.dur + 50);
@@ -628,24 +662,34 @@ export class CricketWorld {
       if (t < RUNUP_MS - 300) {
         const s = t / (RUNUP_MS - 300);
         this.bowler.root.position.set(-1.1 + s * 0.6, 0, -26 + s * 15.2);
-        runPose(this.bowler, t / 65, 1);
+        this.bowler.setLoco('run', 1.35);
+        this.bowler.pose = { kind: 'none' };
       } else if (t < RUNUP_MS + 450) {
-        bowlPose(this.bowler, Math.min(1, (t - (RUNUP_MS - 300)) / 360));
+        this.bowler.setLoco('idle');
+        this.bowler.pose = { kind: 'bowl', t: Math.min(1, (t - (RUNUP_MS - 300)) / 360) };
         this.bowler.root.position.z = Math.min(-9.6, this.bowler.root.position.z + 0.06);
       } else if (!this.celebrate.some((c) => c.rig === this.bowler && now > c.start)) {
-        // follow-through, drifting off the pitch
+        // Follow-through, drifting off the pitch.
         const s = Math.min(1, (t - RUNUP_MS - 450) / 700);
         this.bowler.root.position.x = -0.5 - s * 3.6;
         this.bowler.root.rotation.y = -0.6 * s;
-        runPose(this.bowler, t / 90, 1 - s);
+        this.bowler.pose = { kind: 'none' };
+        this.bowler.setLoco(s < 1 ? 'walk' : 'idle');
       }
-      // Batter: backlift as the ball is released.
+      // Batter: backlift as the ball is released; shoulders arms if no shot.
       if (!this.swing) {
         const lift = Math.max(0, Math.min(1, (now - (this.release - 250)) / 350));
-        stancePose(this.batter, lift * 0.85);
+        this.batter.pose = this.mode === 'outcome' && now > this.arrival - 120
+          ? { kind: 'leave', t: (now - this.arrival + 120) / 1000 }
+          : { kind: 'stance', lift: lift * 0.85 };
+      }
+      // Fielders crouch, ready, as the bowler delivers.
+      for (const f of this.fielders.values()) {
+        const moving = this.movers.some((m) => m.rig === f && now - m.start < m.dur && m.from.distanceTo(m.to) > 1.5);
+        f.pose = !moving && (this.mode === 'runup' || this.mode === 'flight') && t > RUNUP_MS - 400 ? { kind: 'ready' } : f.pose.kind === 'ready' ? { kind: 'none' } : f.pose;
       }
     }
-    if (this.swing) swingPose(this.batter, Math.min(1, (now - this.swingStart) / 280), this.swing.lofted, this.swing.side);
+    if (this.swing) this.batter.pose = { kind: 'swing', t: Math.min(1, (now - this.swingStart) / 280), lofted: this.swing.lofted, side: this.swing.side };
 
     // Ball
     if (this.mode === 'runup' && now >= this.release) this.mode = 'flight';
@@ -686,7 +730,11 @@ export class CricketWorld {
     }
 
     // Appeals and celebrations
-    for (const c of this.celebrate) if (now > c.start) appealPose(c.rig, (now - c.start) / 1000);
+    for (const c of this.celebrate) if (now > c.start) c.rig.pose = { kind: 'appeal', t: (now - c.start) / 1000 };
+    if (this.umpireSignal && now > this.umpireSignal.at) this.umpire.pose = { kind: 'signal', sig: this.umpireSignal.sig };
+
+    // Animate every player: motion-captured locomotion plus the cricket pose layer.
+    for (const h of this.all()) h.update(dt);
 
     // Camera
     if (this.camMode === 'chase' && this.ball.visible) {
@@ -724,8 +772,8 @@ export class CricketWorld {
     this.swing = null;
     this.resetPositions();
     for (const [id, rig] of this.fielders) {
-      this.moveTo(rig, CricketWorld.fieldPos(id), 600, new THREE.Vector3(0, 0, BAT_Z));
-      readyPose(rig, 0.25);
+      this.moveTo(rig, CricketWorld.fieldPos(id), 900, new THREE.Vector3(0, 0, BAT_Z));
+      rig.pose = { kind: 'none' };
     }
   }
 
