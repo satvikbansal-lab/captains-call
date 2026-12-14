@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { simulateBall, type AiBatter } from '@/lib/engine/ai';
 import { confirmLbw } from '@/lib/engine/match';
-import { createSession, current, ME, myFigures, nextStep, result, simulateStep, startPlayerOver, startSecondInnings, withState, type Session, type SessionSetup } from '@/lib/career/session';
+import { startSuperOver, createSession, current, ME, myFigures, nextStep, result, simulateStep, startPlayerOver, startSecondInnings, withState, type Session, type SessionSetup } from '@/lib/career/session';
 import { squadFor, teamById } from '@/lib/career/world';
 import { battingPosition, myOvers } from '@/lib/career/progression';
 
@@ -31,6 +31,7 @@ function playOut(sess: Session, batters: Record<string, AiBatter>) {
     steps[step] = (steps[step] ?? 0) + 1;
     if (step === 'done') break;
     if (step === 'break') { sess = startSecondInnings(sess); continue; }
+    if (step === 'super') { sess = startSuperOver(sess); continue; }
     if (step === 'review') { sess = withState(sess, confirmLbw(current(sess).state)); continue; }
     if (step === 'bowl-start') { sess = startPlayerOver(sess); continue; }
     if (step === 'bat' || step === 'bowl') { const r = simulateBall(current(sess).state, batters); sess = withState(sess, r.state); continue; }
@@ -61,7 +62,7 @@ describe('match session', () => {
       const [a, b] = sess.innings;
       const r = result(sess);
       if (b.state.status === 'won') expect(b.state.runs).toBeGreaterThanOrEqual(a.state.runs + 1);
-      if (r.result === 'won') expect(b.batting === 'us' ? b.state.status === 'won' : b.state.status === 'lost').toBe(true);
+      if (r.result === 'won' && sess.innings.length === 2) expect(b.batting === 'us' ? b.state.status === 'won' : b.state.status === 'lost').toBe(true);
     }
   });
   it('in a quick match the player controls every ball and bowlers still rotate by the rules', () => {
@@ -78,5 +79,35 @@ describe('match session', () => {
     expect(myOvers('Bowler', 5)).toEqual([5]);
     expect(myOvers('All-rounder', 10)).toEqual([3, 8]);
     expect(battingPosition('Batter', 5)).toBe(1);
+  });
+});
+
+import { result as resultOf, superOversPlayed } from '@/lib/career/session';
+describe('super over', () => {
+  it('a tied chase goes to a Super Over that the player plays, and decides the match', () => {
+    let found = false;
+    for (let seed = 1; seed < 400 && !found; seed++) {
+      const { setup: st, batters } = setup('career', 5, 'us', seed);
+      let sess = createSession(st);
+      for (let i = 0; i < 400; i++) {
+        const step = nextStep(sess);
+        if (step === 'done' || step === 'super') break;
+        if (step === 'break') { sess = startSecondInnings(sess); continue; }
+        if (step === 'review') { sess = withState(sess, confirmLbw(current(sess).state)); continue; }
+        if (step === 'bowl-start') { sess = startPlayerOver(sess); continue; }
+        if (step === 'bat' || step === 'bowl') { sess = withState(sess, simulateBall(current(sess).state, batters).state); continue; }
+        sess = simulateStep(sess, batters).session;
+      }
+      if (nextStep(sess) !== 'super') continue;
+      found = true;
+      sess = startSuperOver(sess);
+      expect(current(sess).state.totalOvers).toBe(1);
+      expect(current(sess).state.wicketsInHand).toBe(2);
+      expect(current(sess).batting).toBe('them'); // batted second in the match, so bats first
+      const { sess: end } = playOut(sess, batters);
+      expect(superOversPlayed(end)).toBeGreaterThanOrEqual(1);
+      expect(resultOf(end).margin).toMatch(/Super Over/);
+    }
+    expect(found).toBe(true);
   });
 });

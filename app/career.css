@@ -186,7 +186,7 @@
 .fx span { font-size: 12px; padding: 3px 8px; border-radius: 3px; background: rgba(255,255,255,0.08); }
 .fx span.up { color: #6fe39a; }
 .fx span.down { color: #ff8a8a; }
-.phone-card { position: absolute; top: 90px; right: 16px; z-index: 4; padding: 10px 14px; border-radius: 10px; background: rgba(10,14,20,0.9); border: 1px solid var(--cc-edge-2); font-family: var(--cc-cond); letter-spacing: 0.06em; animation: cc-ring 1s infinite; }
+.phone-card { position: absolute; top: 132px; left: 16px; z-index: 4; padding: 10px 14px; border-radius: 10px; background: rgba(10,14,20,0.9); border: 1px solid var(--cc-edge-2); font-family: var(--cc-cond); letter-spacing: 0.06em; animation: cc-ring 1s infinite; }
 @keyframes cc-ring { 50% { box-shadow: 0 0 0 6px rgba(47, 155, 255, 0.2); } }
 @media (orientation: landscape) and (max-height: 560px) {
   .scene-bottom { left: auto; top: 0; width: 380px; justify-content: flex-end; background: linear-gradient(270deg, rgba(4,6,8,0.95) 70%, transparent); }

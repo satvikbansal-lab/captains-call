@@ -337,7 +337,7 @@ export class Human {
       }
       case 'phone': {
         // Phone to the right ear, free hand moving when talking.
-        this.arm('Right', 2.3, 0.35, 2.3);
+        this.arm('Right', 1.25, 0.45, 2.45);
         this.rot('Head', Z, -0.12);
         if (p.talking) this.arm('Left', 0.5 + 0.3 * Math.abs(Math.sin(p.t * 4)), 0.1, 0.9);
         else this.arm('Left', 0.15, 0.05, 0.3);

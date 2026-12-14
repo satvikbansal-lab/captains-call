@@ -311,9 +311,11 @@ export class StoryStage {
       this.you.update(dt);
       for (const e of this.extras) { e.pose = { kind: 'listen', t }; e.update(dt); }
       if (this.phoneMesh) {
-        const hand = this.you.handsWorld();
-        this.phoneMesh.position.copy(hand).add(new THREE.Vector3(0, 0.06, 0.02));
-        this.phoneMesh.lookAt(this.camera.position);
+        // Held against the right ear.
+        const r = this.you.root;
+        const off = new THREE.Vector3(-0.12, 1.58, 0.02).applyAxisAngle(new THREE.Vector3(0, 1, 0), r.rotation.y);
+        this.phoneMesh.position.copy(r.position).add(off);
+        this.phoneMesh.rotation.set(0, r.rotation.y - Math.PI / 2, 0.25);
       }
     } else if (this.speaker && this.you) {
       const manner = (h: Human) => this.manners.get(h);

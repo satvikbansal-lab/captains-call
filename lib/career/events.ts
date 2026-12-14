@@ -267,6 +267,9 @@ export const EVENTS: Record<string, EventDef> = {
       const last = s.matches[s.matches.length - 1];
       return [
         { who: 'priya', text: last?.result === 'won' ? `Big win. ${s.flags.partied ? 'There were photos of you at a party before the final. Was that professional?' : 'Are you ready for the national team?'}` : `A tough loss. ${s.flags.politicsSimmering || s.flags.raghavDropped ? 'Are there tensions in the dressing room?' : 'What went wrong?'}` },
+        ...(s.flags.liedToAcu || Number(s.flags.suspended ?? 0) > 0 ? [{ who: 'priya' as const, text: 'And people want to know about the anti-corruption charge. Do you have anything to say to the fans?' }] : []),
+        ...(s.flags.sting ? [{ who: 'priya' as const, text: 'Also, sources say you helped investigators catch a fixer. Can you tell us about that?' }] : []),
+        ...(s.flags.choseMoney ? [{ who: 'priya' as const, text: 'Your sponsor has links to offshore betting. Do you regret signing?' }] : []),
       ];
     },
     choices: [

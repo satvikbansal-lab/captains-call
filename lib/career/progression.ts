@@ -176,8 +176,9 @@ export function bowlerSpeed(s: CareerState): number {
 
 export function afterMatch(s0: CareerState, rec: MatchRecord): CareerState {
   const st = { ...s0.stats };
-  st.matches += 1;
-  if (rec.result === 'won') st.wins += 1;
+  const sat = Number(s0.flags.suspended ?? 0) > 0; // suspended: the team played without you
+  if (!sat) st.matches += 1;
+  if (rec.result === 'won' && !sat) st.wins += 1;
   if (rec.motm) st.motm += 1;
   if (rec.bat) {
     st.innings += 1;
@@ -219,7 +220,7 @@ export function afterMatch(s0: CareerState, rec: MatchRecord): CareerState {
     confidence: clamp(s0.confidence + (good ? 8 : bad ? -8 : 0) + (rec.result === 'won' ? 3 : -2), 0, 100),
     fatigue: clamp(s0.fatigue - 25 + 10, 0, 100),
     money: Math.round((s0.money + fee + (rec.motm ? fee : 0)) * 10) / 10,
-    flags: { ...s0.flags, partied: false, rattled: false },
+    flags: { ...s0.flags, partied: false, rattled: false, suspended: Math.max(0, Number(s0.flags.suspended ?? 0) - 1) },
   };
   s.flags.lastMatchGood = good;
 
@@ -230,6 +231,9 @@ export function afterMatch(s0: CareerState, rec: MatchRecord): CareerState {
     s = addActivity(s, [{ kind: 'event', title: 'Investigators are waiting for you', detail: 'Someone talked. Or the scorecard did.', eventId: 'acu-charge', from: 'acu', required: true }]);
   }
 
+  if (s.settings.difficulty === 'easy' && s.stats.motm >= 3 && !s.flags.suggestedNormal) {
+    s = addActivity({ ...s, flags: { ...s.flags, suggestedNormal: true } }, [{ kind: 'info', title: 'Too easy?', detail: 'You are dominating on Easy. Try Normal difficulty in My Profile for a real challenge.' }]);
+  }
   s = addNews(s, matchNews({ ...s, flags: { ...s.flags, partied: s0.flags.partied } }, rec));
   s = scheduleEvents(s);
   return s;

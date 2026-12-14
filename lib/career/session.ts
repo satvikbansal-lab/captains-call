@@ -42,24 +42,46 @@ export interface Session {
   done: boolean;
 }
 
-export type Step = 'bat' | 'bowl-start' | 'bowl' | 'review' | 'sim' | 'break' | 'done';
+export type Step = 'bat' | 'bowl-start' | 'bowl' | 'review' | 'sim' | 'break' | 'super' | 'done';
 
-function makeInnings(setup: SessionSetup, batting: 'us' | 'them', target: number | null, seedOffset: number): Innings {
+function makeInnings(setup: SessionSetup, batting: 'us' | 'them', target: number | null, seedOffset: number, superOver = false): Innings {
   const bat = batting === 'us' ? setup.us : setup.them;
   const field = batting === 'us' ? setup.them : setup.us;
-  const perBowler = Math.max(1, Math.ceil(setup.overs / 5));
+  const perBowler = superOver ? 1 : Math.max(1, Math.ceil(setup.overs / 5));
+  // Super Over: one over, two wickets, three batters (you open if you bat in the top order).
+  let order = bat.xi;
+  if (superOver) {
+    const me = bat.xi.find((b) => b.id === ME && b.role !== 'Bowler');
+    order = [...(me ? [me] : []), ...bat.xi.filter((b) => b.id !== ME)].slice(0, 3);
+  }
   const state = createMatch({
     seed: setup.seed + seedOffset,
     target,
-    ballsLeft: setup.overs * 6,
-    wicketsInHand: 10,
+    ballsLeft: (superOver ? 1 : setup.overs) * 6,
+    wicketsInHand: superOver ? 2 : 10,
     startOver: 1,
-    totalOvers: setup.overs,
+    totalOvers: superOver ? 1 : setup.overs,
     bowlers: field.bowlers.map((b) => ({ ...b, oversLeft: perBowler })),
-    batters: bat.xi.map((b) => ({ id: b.id, name: b.name, role: b.role })),
-    reviews: 1,
+    batters: order.map((b) => ({ id: b.id, name: b.name, role: b.role })),
+    reviews: superOver ? 0 : 1,
   });
   return { batting, state };
+}
+
+/** In a Super Over (and in quick matches) you play every ball for your side. */
+export function playerControlsAll(s: Session): boolean {
+  return s.setup.mode === 'quick' || s.innings.length > 2;
+}
+
+export function superOversPlayed(s: Session): number {
+  return Math.floor(Math.max(0, s.innings.length - 2) / 2);
+}
+
+/** A tie: the side that batted second bats first in the Super Over. Repeated up to three times. */
+export function startSuperOver(s: Session): Session {
+  const last = s.innings[s.innings.length - 1];
+  const n = superOversPlayed(s);
+  return { ...s, innings: [...s.innings, makeInnings(s.setup, last.batting, null, 300 + n * 10, true)] };
 }
 
 export function createSession(setup: SessionSetup): Session {
@@ -71,7 +93,7 @@ export function current(s: Session): Innings {
 }
 
 function playerBowlsOver(s: Session, st: MatchState): boolean {
-  if (s.setup.mode === 'quick') return true; // quick match: you set every delivery, whoever is bowling
+  if (playerControlsAll(s)) return true; // quick match: you set every delivery, whoever is bowling
   if (!s.setup.playerBowls) return false;
   if (!eligibleBowlers(st).some((b) => b.id === ME)) return false;
   return s.setup.myOvers.includes(st.overNumber);
@@ -81,11 +103,16 @@ export function nextStep(s: Session): Step {
   if (s.done) return 'done';
   const inn = current(s);
   const st = inn.state;
-  if (st.pendingReview) return inn.batting === 'us' && (s.setup.mode === 'quick' || st.log[st.log.length - 1]?.strikerId === ME) ? 'review' : 'sim';
-  if (st.status !== 'live') return s.innings.length === 1 ? 'break' : 'done';
-  if (inn.batting === 'us') return s.setup.mode === 'quick' || st.strikerId === ME ? 'bat' : 'sim';
+  const all = playerControlsAll(s);
+  if (st.pendingReview) return inn.batting === 'us' && (all || st.log[st.log.length - 1]?.strikerId === ME) ? 'review' : 'sim';
+  if (st.status !== 'live') {
+    if (s.innings.length % 2 === 1) return 'break'; // first innings (of the match or of a Super Over) is over
+    if (st.status === 'tied' && superOversPlayed(s) < 3) return 'super';
+    return 'done';
+  }
+  if (inn.batting === 'us') return all || st.strikerId === ME ? 'bat' : 'sim';
   if (!st.currentBowlerId) return playerBowlsOver(s, st) ? 'bowl-start' : 'sim';
-  return st.currentBowlerId === ME || s.setup.mode === 'quick' ? 'bowl' : 'sim';
+  return st.currentBowlerId === ME || all ? 'bowl' : 'sim';
 }
 
 /** Computer bowler choice for whichever side is fielding (never picks the player). */
@@ -115,13 +142,17 @@ export function withState(s: Session, state: MatchState): Session {
 /** Starts an over the player controls: their own over in a career match, or the next bowler's in a quick match. */
 export function startPlayerOver(s: Session): Session {
   const st = current(s).state;
-  return withState(s, startOver(st, s.setup.mode === 'quick' ? pickBowlerNotMe(st) : ME));
+  const meCanBowl = eligibleBowlers(st).some((b) => b.id === ME);
+  const id = s.setup.mode === 'quick' ? pickBowlerNotMe(st) : s.innings.length > 2 && !meCanBowl ? pickBowlerNotMe(st) : ME;
+  return withState(s, startOver(st, id));
 }
 
+/** The chase: of the match, or the second half of a Super Over. */
 export function startSecondInnings(s: Session): Session {
-  const first = s.innings[0];
+  const first = s.innings[s.innings.length - 1];
   const chasing = first.batting === 'us' ? 'them' : 'us';
-  return { ...s, innings: [...s.innings, makeInnings(s.setup, chasing, first.state.runs + 1, 101)] };
+  const isSuper = s.innings.length > 2;
+  return { ...s, innings: [...s.innings, makeInnings(s.setup, chasing, first.state.runs + 1, 101 + s.innings.length, isSuper)] };
 }
 
 export function finish(s: Session): Session {
@@ -142,10 +173,17 @@ const score = (st: MatchState, overs: number) => {
 
 export function result(s: Session): Result {
   const [a, b] = s.innings;
-  const chase = b.state;
-  const ours = a.batting === 'us' ? a.state : chase;
-  const theirs = a.batting === 'us' ? chase : a.state;
+  const ours = a.batting === 'us' ? a.state : b.state;
+  const theirs = a.batting === 'us' ? b.state : a.state;
   const ourScore = score(ours, s.setup.overs), theirScore = score(theirs, s.setup.overs);
+  if (s.innings.length > 2 && s.innings.length % 2 === 0) {
+    const so1 = s.innings[s.innings.length - 2], so2 = s.innings[s.innings.length - 1];
+    if (so2.state.status === 'tied') return { result: 'tied', margin: 'Tied, even after the Super Over', ourScore, theirScore };
+    const weWon = (so2.state.status === 'won') === (so2.batting === 'us');
+    void so1;
+    return { result: weWon ? 'won' : 'lost', margin: 'in the Super Over', ourScore, theirScore };
+  }
+  const chase = b.state;
   if (chase.status === 'tied') return { result: 'tied', margin: 'Match tied', ourScore, theirScore };
   const chaserWon = chase.status === 'won';
   const weChased = b.batting === 'us';
@@ -158,7 +196,7 @@ export function result(s: Session): Result {
 export function myFigures(s: Session) {
   let runs = 0, balls = 0, fours = 0, sixes = 0, out = false, how: string | undefined;
   let bBalls = 0, bRuns = 0, wk = 0, batted = false, perfects = 0;
-  for (const inn of s.innings) {
+  for (const inn of s.innings.slice(0, 2)) { // Super Over runs don't count in career figures
     for (const r of inn.state.log) {
       if (inn.batting === 'us' && r.strikerId === ME) {
         batted = true;

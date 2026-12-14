@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCareer } from '@/lib/career/store';
 import { buildSetup, battersOf, type MatchSpec } from '@/lib/career/matchSetup';
-import { createSession, current, finish, ME, myFigures, nextStep, result, simulateStep, startPlayerOver, startSecondInnings, toRecord, withState, type Session } from '@/lib/career/session';
+import { createSession, current, finish, ME, myFigures, nextStep, playerControlsAll, simulateStep, startPlayerOver, startSecondInnings, startSuperOver, toRecord, withState, type Session } from '@/lib/career/session';
 import { windowScale } from '@/lib/career/progression';
 import { EVENTS } from '@/lib/career/events';
 import { teamById, venueById } from '@/lib/career/world';
@@ -26,7 +26,7 @@ import { effectChips } from './EventScene';
 // bowl by picking type, line and length, and the other balls are simulated by the
 // same rules engine. Every ball is saved, so a refresh resumes mid-over.
 
-type Phase = 'tip-bat' | 'tip-bowl' | 'toss' | 'idle' | 'wait' | 'bat-live' | 'bowl-setup' | 'bowl-live' | 'anim' | 'sim' | 'your-over' | 'review' | 'break' | 'sledge' | 'paused';
+type Phase = 'super' | 'tip-bat' | 'tip-bowl' | 'toss' | 'idle' | 'wait' | 'bat-live' | 'bowl-setup' | 'bowl-live' | 'anim' | 'sim' | 'your-over' | 'review' | 'break' | 'sledge' | 'paused';
 type Banner = { text: string; tone: 'gold' | 'red' | 'white' | 'blue' } | null;
 
 interface LiveBall {
@@ -216,7 +216,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
       prepareBatBall();
     } else if (step === 'bowl-start') {
       skipRef.current = false;
-      if (session.setup.mode === 'quick') { commitSession(startPlayerOver(session)); return; }
+      if (playerControlsAll(session)) { commitSession(startPlayerOver(session)); return; }
       setP('your-over');
     } else if (step === 'bowl') {
       skipRef.current = false;
@@ -227,6 +227,11 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
     } else if (step === 'break') {
       skipRef.current = false;
       setP('break');
+    } else if (step === 'super') {
+      skipRef.current = false;
+      setP('super');
+      roar(1);
+      say('It is a tie! We are going to a Super Over!', VOICES.commentator);
     } else if (step === 'done') {
       endMatch();
     }
@@ -277,7 +282,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
       lateFinalOverPenalty: st.lateFinalOverPenalty,
       grudge: careerRef.current?.flags.sledgedBack ? 1 : 0,
       ballIndex: st.deliveries,
-      history: playHistorySummary(sess.setup.mode === 'quick' ? st.log : myBalls),
+      history: playHistorySummary(playerControlsAll(sess) ? st.log : myBalls),
       wantSledge: false,
     };
     const plan = await fetchCoachPlan(req);
@@ -516,7 +521,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
   const thisOver = st ? st.log.filter((x) => x.over === st.overNumber - (st.currentBowlerId ? 0 : 1) && x.bowlerId === (st.currentBowlerId ?? st.lastOverBowlerId)) : [];
   const ctx = st
     ? st.target === null
-      ? { text: inningsNo === 1 ? '1st innings' : '', blue: true }
+      ? { text: inningsNo === 1 ? '1st innings' : inningsNo > 2 ? 'Super Over' : '', blue: true }
       : { text: `Need ${Math.max(0, st.target - st.runs)} off ${st.ballsLeft}`, blue: false }
     : null;
   const types = st && bowlerId ? (st.bowlers.find((b) => b.id === bowlerId)?.type === 'spin' ? SPIN_TYPES : PACE_TYPES) : PACE_TYPES;
@@ -525,7 +530,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
   const ev = EVENTS.sledge;
 
   return (
-    <div className="mx" ref={wrapRef}>
+    <div className="mx" ref={wrapRef} data-phase={phase} data-step={session ? nextStep(session) : "none"}>
       {!glFailed && <canvas ref={canvasRef} aria-label="3D cricket stadium" />}
       {glFailed && <div className="cc-center" style={{ background: 'radial-gradient(100% 70% at 50% 30%, #145233, #07090b)' }}><p className="dim">3D graphics are not available on this device. The match still works.</p></div>}
       {!ready && <div className="cc-center"><div><div className="cc-spinner" /><p className="dim">Loading players and stadium…</p></div></div>}
@@ -536,7 +541,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
         <>
           <div className="scorebug" style={{ ['--team' as string]: batTeam.colours.primary }}>
             <div className="sb-team">{batTeam.short}</div>
-            <div className="sb-score">{st.runs}/{10 - st.wicketsInHand} <small>{over(ballsBowled(st))}</small></div>
+            <div className="sb-score">{st.runs}/{(inningsNo > 2 ? 2 : 10) - st.wicketsInHand} <small>{over(ballsBowled(st))}</small></div>
             {ctx?.text && <div className={`sb-ctx ${ctx.blue ? 'blue' : ''}`}>{ctx.text}</div>}
             {st.freeHit && <div className="sb-ctx" style={{ background: 'var(--cc-red)', color: '#fff' }}>FREE HIT</div>}
           </div>
@@ -574,7 +579,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
       )}
 
       {/* Batting controls */}
-      {st && (phase === 'wait' || phase === 'bat-live' || (phase === 'anim' && battingSide === 'us' && session?.setup && (session.setup.mode === 'quick' || live.current?.st.strikerId === ME))) && (
+      {st && (phase === 'wait' || phase === 'bat-live' || (phase === 'anim' && battingSide === 'us' && session?.setup && (playerControlsAll(session) || live.current?.st.strikerId === ME))) && (
         <div className="pad">
           <div>
             <div className="pad-left">
@@ -623,6 +628,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
             <h3>{spec.competition} · {venue.name}</h3>
             <h1>{us.short} v {them.short}</h1>
             <p className="dim">{spec.label}. {s.settings.overs} overs a side, real T20 rules{spec.final ? '. This is the final.' : '.'}</p>
+            {spec.kind === 'career' && Number(s.flags.suspended ?? 0) > 0 && <p className="gold">You are suspended for this match. You watch from the dressing room while your team plays.</p>}
             {!toss && <button className="cc-btn big" disabled={!ready} onClick={doToss}>{ready ? 'Toss the coin' : 'Loading…'}</button>}
             {toss?.won && (
               <>
@@ -694,14 +700,25 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
         </div>
       )}
 
+      {phase === 'super' && session && (
+        <div className="mx-overlay">
+          <div className="mx-card cc-panel">
+            <h3>Scores level</h3>
+            <h1 className="gold">Super Over!</h1>
+            <p style={{ fontSize: 18 }}>One over each, two wickets. {current(session).batting === 'us' ? us.nation : them.nation} batted second, so they bat first. You play every ball for your side.</p>
+            <button className="cc-btn big" onClick={() => { commitSession(startSuperOver(sessRef.current!)); setTicker([]); setP('idle'); }}>Play the Super Over</button>
+          </div>
+        </div>
+      )}
+
       {phase === 'break' && session && st && (
         <div className="mx-overlay">
           <div className="mx-card cc-panel">
-            <h3>Innings break</h3>
-            <h1>{batTeam.short} {st.runs}/{10 - st.wicketsInHand}</h1>
-            <p className="dim">{over(ballsBowled(st))} overs. {battingSide === 'us' ? them.nation : us.nation} need {st.runs + 1} to win from {session.setup.overs * 6} balls.</p>
+            <h3>{session.innings.length > 2 ? 'Super Over' : 'Innings break'}</h3>
+            <h1>{batTeam.short} {st.runs}/{(session.innings.length > 2 ? 2 : 10) - st.wicketsInHand}</h1>
+            <p className="dim">{over(ballsBowled(st))} overs. {battingSide === 'us' ? them.nation : us.nation} need {st.runs + 1} to win from {st.totalOvers * 6} balls.</p>
             {(() => { const f = myFigures(session); return f.bat || f.bowl ? <p>You: {f.bat ? `${f.bat.runs}${f.bat.out ? '' : '*'} (${f.bat.balls})` : ''}{f.bowl ? `${f.bat ? ', ' : ''}${f.bowl.wickets}/${f.bowl.runs}` : ''}</p> : null; })()}
-            <button className="cc-btn big" onClick={() => { commitSession(startSecondInnings(sessRef.current!)); setTicker([]); setP('idle'); }}>Start the chase</button>
+            <button className="cc-btn big" onClick={() => { commitSession(startSecondInnings(sessRef.current!)); setTicker([]); setP('idle'); }}>{session.innings.length > 2 ? 'Next half of the Super Over' : 'Start the chase'}</button>
           </div>
         </div>
       )}

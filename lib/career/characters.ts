@@ -91,6 +91,9 @@ export const TOPICS: Partial<Record<CharId, Topic[]>> = {
         lines: [
           { who: 'coach', text: s.reputation >= 45 ? 'Your name is being discussed above my level. Keep doing what you are doing.' : 'Selectors watch averages and attitude. Right now you need more of the first, and none of the drama.' },
           ...(remembers(s, 'coach', 'dropping Raghav') ? [{ who: 'coach' as const, text: 'And thank you for being honest about Raghav. That took courage, even if he does not see it that way.' }] : []),
+          ...(s.flags.sting ? [{ who: 'coach' as const, text: 'The anti-corruption people told me what you did with that phone call. Selectors notice character as well as runs.' }] : []),
+          ...(s.flags.liedToAcu ? [{ who: 'coach' as const, text: 'And the selectors know you lied to the investigators. That will follow you for a long time.' }] : []),
+          ...(s.flags.confessed ? [{ who: 'coach' as const, text: 'You took their money and then you came clean. I respect the second part. Nobody will forget the first.' }] : []),
         ],
       }),
     },
@@ -109,7 +112,10 @@ export const TOPICS: Partial<Record<CharId, Topic[]>> = {
     {
       id: 'role', label: 'Ask where you fit in the side',
       talk: (s) => ({
-        lines: [{ who: 'captain', text: remembers(s, 'captain', 'refused') ? 'Where you fit? Wherever I put you. Maybe learn that first.' : `You bat where the team needs you. Right now that is number ${s.player.role === 'Batter' ? 3 : s.player.role === 'All-rounder' ? 5 : 9}.` }],
+        lines: [
+          { who: 'captain', text: remembers(s, 'captain', 'refused') ? 'Where you fit? Wherever I put you. Maybe learn that first.' : `You bat where the team needs you. Right now that is number ${s.player.role === 'Batter' ? 3 : s.player.role === 'All-rounder' ? 5 : 9}.` },
+          ...(s.flags.reportedApproach ? [{ who: 'captain' as const, text: 'One more thing. Reporting that call was the right thing. Some players in my time didn\'t.' }] : []),
+        ],
       }),
     },
     {
@@ -139,12 +145,25 @@ export const TOPICS: Partial<Record<CharId, Topic[]>> = {
   ],
   kabir: [
     {
+      id: 'race-check', label: 'Ask how the runs race is going',
+      available: (s) => Boolean(s.flags.runsRace) && s.stats.matches > 0,
+      talk: (s) => ({ lines: s.stats.runs >= 40
+        ? [{ who: 'kabir', text: `${s.stats.runs} runs? Fine. You're ahead. I'll carry the kit. Don't tell anyone.` }]
+        : [{ who: 'kabir', text: `${s.stats.runs} runs so far? Better start stretching your arms. That kit bag is heavy.` }],
+        effects: { rel: { kabir: { respect: s.stats.runs >= 40 ? 5 : 0 } } } }),
+    },
+    {
       id: 'race', label: 'Challenge him to a friendly runs race',
+      available: (s) => !s.flags.runsRace,
       talk: () => ({ lines: [{ who: 'kabir', text: 'A runs race? Loser carries the kit for a week. You\'re on.' }, { who: 'narrator', text: 'He grins, but he means it. Kabir hates losing at anything.' }], effects: { rel: { kabir: { respect: 4, memory: 'challenged him to a runs race' } }, flags: { runsRace: true } } }),
     },
     {
       id: 'press', label: 'Ask why he talks to journalists so much',
-      talk: (s) => ({ lines: [{ who: 'kabir', text: 'Because the people who write about you decide who gets picked. You should learn that.' }, ...(s.relationships.kabir.trust < 0 ? [{ who: 'kabir' as const, text: 'Not that you need my help getting into the papers.' }] : [])] }),
+      talk: (s) => ({ lines: [
+        { who: 'kabir', text: 'Because the people who write about you decide who gets picked. You should learn that.' },
+        ...(s.relationships.kabir.trust < 0 ? [{ who: 'kabir' as const, text: 'Not that you need my help getting into the papers.' }] : []),
+        ...(s.flags.choseMoney ? [{ who: 'kabir' as const, text: 'Saw your face on that gaming app billboard. Bold move. The board is furious, you know.' }] : []),
+      ] }),
     },
   ],
   ishaan: [

@@ -43,10 +43,12 @@ export function buildSetup(s: CareerState, spec: MatchSpec, batFirst: 'us' | 'th
   // Teammates from the story take the top-order places.
   const story = ['Kabir Sethi', 'Vikrant Malhotra', ...(s.flags.raghavDropped ? [] : ['Raghav Iyengar'])];
   if (s.teamId !== 'india') xi.filter((b) => b.role !== 'Bowler').slice(0, story.length).forEach((b, i) => { b.name = story[i]; });
+  // A suspended player watches: the team plays without you.
+  const suspended = spec.kind === 'career' && Number(s.flags.suspended ?? 0) > 0;
   const pos = spec.kind === 'quick' ? 1 : battingPosition(s.player.role, overs);
-  xi.splice(Math.min(10, pos - 1), 1, meAsBatter(s));
-  const plan = myOvers(s.player.role, overs);
-  const playerBowls = spec.kind === 'quick' || plan.length > 0;
+  if (!suspended) xi.splice(Math.min(10, pos - 1), 1, meAsBatter(s));
+  const plan = suspended ? [] : myOvers(s.player.role, overs);
+  const playerBowls = !suspended && (spec.kind === 'quick' || plan.length > 0);
   const us: Side = { team: ours, xi, bowlers: [...fiveBowlers(ours, xi), ...(playerBowls && spec.kind !== 'quick' ? [meAsBowler(s)] : [])] };
   const theirXi = squadFor(theirs, 501 + seed % 7);
   const them: Side = { team: theirs, xi: theirXi, bowlers: fiveBowlers(theirs, theirXi) };

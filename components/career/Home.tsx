@@ -97,7 +97,7 @@ export default function Home({ go }: { go: (s: Screen) => void }) {
           </div>
         ) : fx && opp && venue ? (
           <>
-            <div className="hero-kicker"><span className="cc-tag gold">{fx.final ? 'Final' : 'Next match'}</span><span className="cc-tag">{fx.competition}</span></div>
+            <div className="hero-kicker"><span className="cc-tag gold">{fx.final ? 'Final' : 'Next match'}</span><span className="cc-tag">{fx.competition}</span>{Number(s.flags.suspended ?? 0) > 0 && <span className="cc-tag red">Suspended: {String(s.flags.suspended)} match{Number(s.flags.suspended) > 1 ? 'es' : ''}</span>}</div>
             <h1>{team.short} <span className="dim">v</span> {opp.short}</h1>
             <div className="hero-meta">
               <span><b>{venue.name}</b>, {venue.city}</span>
