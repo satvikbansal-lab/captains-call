@@ -136,3 +136,7 @@
 
 .ar-mode span.aim { display: inline-flex; align-items: center; gap: 8px; min-width: 210px; justify-content: space-between; pointer-events: auto; }
 .ar-mode span.aim button { border: 0; background: rgba(255,255,255,0.25); color: #fff; font: 900 14px Arial; border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+
+.ar-mode span.move.on { background: #3ddc84; color: #063; box-shadow: 0 0 0 2px #fff; }
+.ar-mode span.aim { min-width: 190px; justify-content: center; }
+.ar.game { cursor: crosshair; }

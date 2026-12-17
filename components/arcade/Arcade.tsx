@@ -65,6 +65,9 @@ const ZONES: { a: number; n: string }[] = [
   { a: 0, n: 'STRAIGHT' }, { a: 22, n: 'LONG OFF' }, { a: 55, n: 'COVER' }, { a: 90, n: 'POINT' }, { a: 135, n: 'THIRD MAN' },
 ];
 const STRAIGHT = 4;
+const IN_LINE_BONUS = 1.18; // timing window when the batter has moved into line with the ball
+/** True when the batter stands where the ball is coming (left/right arrows to move). */
+const inLine = (shift: number, line: number) => Math.abs(shift - (line - 0.02)) < 0.2;
 const zoneNear = (a: number) => ZONES.reduce((bi, z, i) => (Math.abs(z.a - a) < Math.abs(ZONES[bi].a - a) ? i : bi), 0);
 const sideOf = (a: number): Dir => (a < -10 ? 'left' : a > 10 ? 'right' : 'straight');
 const RUN_MS = 650; // one run between the wickets
@@ -265,7 +268,7 @@ export default function Arcade() {
               <div><b>{profile.name || 'Your career'}</b><span>{profile.matches} played · {profile.wins} won · {profile.runs} runs · {profile.sixes} sixes · best {profile.best}{profile.titles ? ` · 🏆 ×${profile.titles}` : ''}</span></div>
             </div>
           )}
-          <div className="ar-keys"><kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> aim <kbd>↑</kbd> power <kbd>↓</kbd> block <kbd>Shift</kbd> run</div>
+          <div className="ar-keys">🖱 aim <kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> move <kbd>↑</kbd> power <kbd>↓</kbd> block <kbd>Shift</kbd> run</div>
         </div>
       )}
 
@@ -277,7 +280,8 @@ export default function Arcade() {
             <p><b>World Cup:</b> 3 group matches, the top two go to the semi-final, then the final.</p>
             <ul>
               <li><kbd>Space</kbd> <b>Hit</b> the ball. Press as the ball reaches the bat. The yellow spot shows where it will bounce.</li>
-              <li><kbd>←</kbd> <kbd>→</kbd> <b>Aim</b>: pick where to hit it, from fine leg round to third man (9 directions). The yellow arrow on the grass and on the mini map shows your aim.</li>
+              <li><b>Aim with the mouse</b> (or trackpad): point where you want to hit it, anywhere from fine leg round to third man. The yellow arrow on the grass and on the mini map follows your pointer. No mouse? <kbd>A</kbd> <kbd>D</kbd> turn the aim.</li>
+              <li><kbd>←</kbd> <kbd>→</kbd> <b>Move</b> the batsman across the crease. Get in line with the ball (the bounce spot) and the green timing zone gets bigger: you&apos;ll see IN LINE ✓.</li>
               <li><kbd>↑</kbd> <b>Power</b> on / off: hit it in the air for six (you can be caught).</li>
               <li><kbd>↓</kbd> <b>Block</b> on / off: safe, but no runs.</li>
               <li><kbd>Shift</kbd> <b>Run</b>: one press = one run. No press, no run. Press twice for two, and so on. Run more than the shot is worth and you can be run out. The batters running show in a small window on the side.</li>
@@ -449,7 +453,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const team = TEAMS[level.team];
   const us = TEAMS[level.mine ?? (level.team === 'surfers' ? 'gulls' : 'surfers')];
-  const [hud, setHud] = useState({ runs: 0, wkts: 0, balls: 0, need: level.target, left: level.balls, striker: '', bowler: '', freeHit: false, power: false, block: false, aim: STRAIGHT });
+  const [hud, setHud] = useState({ runs: 0, wkts: 0, balls: 0, need: level.target, left: level.balls, striker: '', bowler: '', freeHit: false, power: false, block: false, aim: 0, inLine: false });
   const [ai, setAi] = useState<{ text: string; source: 'ai' | 'rules' } | null>(null);
   const [paused, setPaused] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: string; id: number } | null>(null);
@@ -462,7 +466,9 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     phaseAt: 0,
     ball: null as Ball | null,
     plan: null as Promise<CoachPlan> | null,
-    aim: STRAIGHT,    // index into ZONES
+    aim: 0,           // where you're aiming, degrees: 0 straight, + off side (screen right)
+    move: 0,          // arrow held: -1 / 0 / 1
+    batPt: { x: 0, y: 0 }, // batter on screen, for mouse aiming
     kind: 'ground' as Kind,
     shift: 0,         // batter position, animated toward dir
     swingAt: 0,
@@ -518,7 +524,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   function syncHud() {
     const g = G.current, st = g.st!;
     const balls = level.balls - st.ballsLeft;
-    setHud({ runs: st.runs, wkts: level.wickets - st.wicketsInHand, balls, need: Math.max(0, level.target - st.runs), left: st.ballsLeft, striker: g.names[st.strikerId] ?? '', bowler: g.names[st.currentBowlerId ?? st.lastOverBowlerId ?? ''] ?? '', freeHit: st.freeHit, power: g.kind === 'loft', block: g.kind === 'defend', aim: g.aim });
+    setHud({ runs: st.runs, wkts: level.wickets - st.wicketsInHand, balls, need: Math.max(0, level.target - st.runs), left: st.ballsLeft, striker: g.names[st.strikerId] ?? '', bowler: g.names[st.currentBowlerId ?? st.lastOverBowlerId ?? ''] ?? '', freeHit: st.freeHit, power: g.kind === 'loft', block: g.kind === 'defend', aim: Math.round(g.aim), inLine: !!g.ball && inLine(g.shift, g.ball.line) });
   }
 
   // ---- input
@@ -556,12 +562,18 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       if (k === ' ' || e.code === 'Space') { e.preventDefault(); startAudio(); hit(); return; }
       if (k === 'Shift') { e.preventDefault(); callRun(); return; }
       if (k === 'Escape' || k === 'p' || k === 'P') { g.paused = !g.paused; setPaused(g.paused); return; }
-      if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); g.aim = Math.max(0, g.aim - 1); syncHud(); }
-      else if (k === 'ArrowRight' || k === 'd' || k === 'D') { e.preventDefault(); g.aim = Math.min(ZONES.length - 1, g.aim + 1); syncHud(); }
+      if (k === 'ArrowLeft') { e.preventDefault(); g.move = -1; }
+      else if (k === 'ArrowRight') { e.preventDefault(); g.move = 1; }
+      else if (k === 'a' || k === 'A') { g.aim = Math.max(-150, g.aim - 15); syncHud(); }
+      else if (k === 'd' || k === 'D') { g.aim = Math.min(150, g.aim + 15); syncHud(); }
       else if (k === 'ArrowUp' || k === 'w' || k === 'W') { e.preventDefault(); g.kind = g.kind === 'loft' ? 'ground' : 'loft'; syncHud(); }
       else if (k === 'ArrowDown' || k === 's' || k === 'S') { e.preventDefault(); g.kind = g.kind === 'defend' ? 'ground' : 'defend'; syncHud(); }
     };
-    const up = (e: KeyboardEvent) => { if (e.key === ' ' || e.code === 'Space') e.preventDefault(); };
+    const up = (e: KeyboardEvent) => {
+      if (e.key === ' ' || e.code === 'Space') e.preventDefault();
+      const g = G.current;
+      if ((e.key === 'ArrowLeft' && g.move < 0) || (e.key === 'ArrowRight' && g.move > 0)) g.move = 0;
+    };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
@@ -572,19 +584,20 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   function resolve(errMs: number | null) {
     const g = G.current, b = g.ball!, st = g.st!;
     const shot: ShotInput | null = errMs === null ? null : (() => {
-      const angle = aimAt(ZONES[g.aim].a, g.kind, b.deliveryId, b.field, level.assist);
+      const angle = aimAt(g.aim, g.kind, b.deliveryId, b.field, level.assist);
       return { angle, lofted: g.kind === 'loft', defend: g.kind === 'defend', timingErrMs: errMs };
     })();
-    let { state, record } = bowlBall(st, { deliveryId: b.deliveryId, field: b.field, shot, windowScale: level.scale, fieldReach: level.reach ?? 1, powerSix: true });
+    const scale = level.scale * (inLine(g.shift, b.line) ? IN_LINE_BONUS : 1);
+    let { state, record } = bowlBall(st, { deliveryId: b.deliveryId, field: b.field, shot, windowScale: scale, fieldReach: level.reach ?? 1, powerSix: true });
     if (state.pendingReview) state = confirmLbw(state);
     b.shot = shot; b.record = record; b.next = state;
     g.myLog.push(record);
     const r = record.result;
     const now = performance.now();
     if (shot) {
-      g.swingAt = now; g.swingDir = sideOf(ZONES[g.aim].a);
+      g.swingAt = now; g.swingDir = sideOf(g.aim);
       const a = Math.abs(shot.timingErrMs);
-      const w = timingWindows(b.kmh, false, level.scale);
+      const w = timingWindows(b.kmh, false, scale);
       if (r.quality !== 'miss') batCrack(a <= w.perfect ? 1 : a <= w.good ? 0.7 : 0.35);
       if (a <= w.perfect) flash('PERFECT', 'green'); else if (a <= w.good) flash(shot.timingErrMs < 0 ? 'GOOD · EARLY' : 'GOOD · LATE', 'gold'); else flash(shot.timingErrMs < 0 ? 'TOO EARLY' : 'TOO LATE', 'red');
     }
@@ -710,6 +723,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     const now = performance.now();
     const { len, h } = lengthOf(plan.deliveryId);
     g.ball = { deliveryId: plan.deliveryId, field: plan.field, kmh: bowler.kmh, t0: now, release: now + RUNUP, arrival: now + RUNUP + flight, len, hBat: h, line: lineOf(plan.deliveryId) + (Math.random() - 0.5) * 0.08, pressed: null, shot: null, record: null, next: null };
+    g.shift = 0; // back to guard for every ball
     g.phase = 'runup';
     g.phaseAt = now;
     setAi({ text: plan.reason, source: plan.source });
@@ -762,10 +776,12 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
         const w = timingWindows(b.kmh, false, level.scale);
         if (now > b.arrival + w.edge + 60) { b.pressed = -1; resolve(null); }
       }
-      // batter shuffles toward the chosen side
-      const sd = sideOf(ZONES[g.aim].a);
-      const tgt = sd === 'left' ? -0.42 : sd === 'right' ? 0.42 : 0;
-      g.shift += (tgt - g.shift) * Math.min(1, dt * 12);
+      // arrows move the batter across the crease (only before you've played the ball)
+      if (g.move && (!b || b.pressed === null)) {
+        const was = !!b && inLine(g.shift, b.line);
+        g.shift = Math.max(-0.5, Math.min(0.8, g.shift + g.move * dt * 1.5));
+        if (b && inLine(g.shift, b.line) !== was) syncHud();
+      }
       // slow motion for sixes
       if (g.slowmo && now > g.slowmo + 700) g.slowmo = 0;
 
@@ -776,8 +792,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       if (inField) drawField(ctx, W, H, g, now, deco);
       else drawPitchView(ctx, W, H, g, now, deco);
       const bb = g.ball;
-      if (!inField && bb && (g.phase === 'flight' || g.phase === 'runup' || (bb.pressed !== null && now < bb.pressed + 1100))) timingMeter(ctx, W, H, bb, now, level);
-      miniMap(ctx, W, H, g, now, kitOf(team.id), kitOf(us.id), g.fieldAnim ? null : aimAt(ZONES[g.aim].a, g.kind, g.ball?.deliveryId ?? 'good-length', g.ball?.field ?? [], 'pro'));
+      if (!inField && bb && (g.phase === 'flight' || g.phase === 'runup' || (bb.pressed !== null && now < bb.pressed + 1100))) timingMeter(ctx, W, H, bb, now, level.scale * (inLine(g.shift, bb.line) ? IN_LINE_BONUS : 1));
+      miniMap(ctx, W, H, g, now, kitOf(team.id), kitOf(us.id), g.fieldAnim ? null : g.aim);
       if (g.run.ok && g.fieldAnim) runInset(ctx, W, H, g.run, now, kitOf(us.id), runPrompt);
       // particles
       for (const p of g.particles) {
@@ -919,8 +935,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     if (shadow) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(shadow.x, shadow.y, 0.07 * shadow.s, 0.025 * shadow.s, 0, 0, 7); ctx.fill(); }
     // where you're aiming: an arrow on the grass from the batter
     if (g.phase !== 'shot' && g.phase !== 'done') {
-      const a = (ZONES[g.aim].a * Math.PI) / 180, bx = -0.5 + g.shift;
-      const L = Math.abs(ZONES[g.aim].a) > 100 ? 3.5 : 7;
+      const a = (g.aim * Math.PI) / 180, bx = -0.5 + g.shift;
+      const L = Math.abs(g.aim) > 100 ? 3.5 : 7;
       const p0 = P(bx + Math.sin(a) * 1.2, C + Math.cos(a) * 1.2), p1 = P(bx + Math.sin(a) * L, C + Math.cos(a) * L);
       const p2 = P(bx + Math.sin(a - 0.12) * (L - 1.2), C + Math.cos(a - 0.12) * (L - 1.2)), p3 = P(bx + Math.sin(a + 0.12) * (L - 1.2), C + Math.cos(a + 0.12) * (L - 1.2));
       ctx.strokeStyle = 'rgba(255,224,60,0.85)'; ctx.lineWidth = 4; ctx.setLineDash([10, 8]);
@@ -929,6 +945,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     }
     // batter (back view), shuffles with ← →
     const bat = P(-0.5 + g.shift, C + 0.2);
+    g.batPt = { x: bat.x, y: bat.y - bat.s * 0.6 };
     const swingT = g.swingAt ? (now - g.swingAt) / 260 : -1;
     const st0 = g.st;
     const isYou = !!st0 && st0.strikerId === `${us.id}-bat0` && !!PROFILE.name;
@@ -1077,14 +1094,24 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     if (u > 0.98 && fa.runs >= 4 && !fa.caught) { ctx.font = `900 ${Math.round(H * 0.12)}px "Arial Black", Arial`; ctx.textAlign = 'center'; ctx.fillStyle = fa.runs >= 6 ? '#ffd23f' : '#2bd4ff'; ctx.strokeStyle = '#0d2b3e'; ctx.lineWidth = 6; ctx.strokeText(fa.runs >= 6 ? 'SIX!' : 'FOUR!', W / 2, H * 0.3); ctx.fillText(fa.runs >= 6 ? 'SIX!' : 'FOUR!', W / 2, H * 0.3); }
   }
 
+  function aimAtPointer(cx: number, cy: number) {
+    const g = G.current;
+    if (g.fieldAnim) return;
+    const dx = cx - g.batPt.x, dy = g.batPt.y - cy;
+    if (Math.hypot(dx, dy) < 20) return;
+    const a = Math.max(-150, Math.min(150, (Math.atan2(dx, dy) * 180) / Math.PI));
+    if (Math.round(a) !== Math.round(g.aim)) { g.aim = a; syncHud(); }
+  }
+
   // ---- render
   return (
-    <div className="ar game" onPointerDown={(e) => {
+    <div className="ar game" onPointerMove={(e) => {
+      // Aim with the mouse / trackpad: point where you want to hit it.
+      if (e.pointerType !== 'mouse') return;
+      aimAtPointer(e.clientX, e.clientY);
+    }} onPointerDown={(e) => {
       if ((e.target as HTMLElement).closest('button')) return;
-      // Mouse / touch: click where across the screen you want to hit it.
-      const g = G.current;
-      const x = e.clientX / window.innerWidth;
-      g.aim = zoneNear((x - 0.5) * 2 * 150);
+      aimAtPointer(e.clientX, e.clientY);
       startAudio();
       hit();
     }}>
@@ -1107,7 +1134,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       <div className="ar-bottom">
         <div className="ar-batter"><b>{hud.striker}</b> facing <b>{hud.bowler}</b>{hud.freeHit && <span className="fh">FREE HIT</span>}</div>
         <div className="ar-mode">
-          <span className="on aim"><button onClick={() => { G.current.aim = Math.max(0, G.current.aim - 1); syncHud(); }}>←</button> AIM: {ZONES[hud.aim].n} <button onClick={() => { G.current.aim = Math.min(ZONES.length - 1, G.current.aim + 1); syncHud(); }}>→</button></span>
+          <span className={`move ${hud.inLine ? 'on' : ''}`}>← → MOVE{hud.inLine ? ' · IN LINE ✓' : ''}</span>
+          <span className="on aim">🖱 AIM: {ZONES[zoneNear(hud.aim)].n}</span>
           <button className={`pw ${hud.power ? 'on' : ''}`} onClick={() => { G.current.kind = G.current.kind === 'loft' ? 'ground' : 'loft'; syncHud(); }}>↑ POWER {hud.power ? 'ON' : 'OFF'}</button>
           <button className={`pw ${hud.block ? 'on blk' : ''}`} onClick={() => { G.current.kind = G.current.kind === 'defend' ? 'ground' : 'defend'; syncHud(); }}>↓ BLOCK</button>
           <button className={`pw run ${runPrompt < 0 ? 'off' : runPrompt === 0 ? 'ready' : 'running'}`} onClick={callRun} disabled={runPrompt < 0}>⇧ SHIFT · RUN{runPrompt > 0 ? ` ${runPrompt}` : ''}</button>
@@ -1266,8 +1294,8 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
  * the green for perfect timing (full power), gold for good. The bar beside it
  * shows the power you got.
  */
-function timingMeter(ctx: CanvasRenderingContext2D, W: number, H: number, b: Ball, now: number, level: Level) {
-  const w = timingWindows(b.kmh, false, level.scale);
+function timingMeter(ctx: CanvasRenderingContext2D, W: number, H: number, b: Ball, now: number, scale: number) {
+  const w = timingWindows(b.kmh, false, scale);
   const span = Math.max(w.edge * 1.5, 420);
   const mh = Math.min(330, H * 0.46), mw = 26, x0 = W - 78, y0 = H * 0.5 - mh / 2;
   const pos = (t: number) => y0 + Math.max(0, Math.min(1, (t - (b.arrival - span)) / (2 * span))) * mh;
