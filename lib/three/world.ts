@@ -129,7 +129,8 @@ export class CricketWorld {
     this.scene.add(this.ball);
     this.trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xfff6c8, transparent: true, opacity: 0.55 }));
     this.scene.add(this.trail);
-    this.marker = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.2, 24), new THREE.MeshBasicMaterial({ color: 0xffcf4a, transparent: true, opacity: 0 }));
+    this.marker = new THREE.Mesh(new THREE.CircleGeometry(0.26, 24), new THREE.MeshBasicMaterial({ color: 0xffe600, transparent: true, opacity: 0, depthWrite: false }));
+    this.marker.scale.set(1, 1.6, 1); // an oval spot on the pitch, like a bowler's mark
     this.marker.rotation.x = -Math.PI / 2;
     this.marker.position.y = 0.02;
     this.scene.add(this.marker);
@@ -463,6 +464,11 @@ export class CricketWorld {
 
   /** Slow, cinematic orbit around the ground for menus. */
   private menuStyle: 'orbit' | 'sea' = 'orbit';
+  private batterShift = 0;
+  /** Move the batter across the crease: -1 one way, 0 middle, 1 the other (screen left). */
+  setBatterShift(v: number) {
+    this.batterShift = v;
+  }
   setMenu(on: boolean, style: 'orbit' | 'sea' = 'orbit') {
     this.menuStyle = style;
     this.camMode = on ? 'menu' : 'tv';
@@ -807,9 +813,20 @@ export class CricketWorld {
         f.pose = !moving && (this.mode === 'runup' || this.mode === 'flight') && t > RUNUP_MS - 400 ? { kind: 'ready' } : f.pose.kind === 'ready' ? { kind: 'none' } : f.pose;
       }
     }
+    if (this.batter && this.mode !== 'outcome') {
+      const targetX = -0.32 + this.batterShift * 0.45;
+      this.batter.root.position.x += (targetX - this.batter.root.position.x) * Math.min(1, dt * 10);
+    }
     if (this.swing) this.batter.pose = { kind: 'swing', t: Math.min(1, (now - this.swingStart) / 280), lofted: this.swing.lofted, side: this.swing.side };
 
     // Ball
+    if (this.mode === 'runup' && now > this.t0 + 350) {
+      // Show the spot where the ball will pitch while the bowler runs in.
+      const B = this.bouncePoint();
+      this.marker.position.x = B.x;
+      this.marker.position.z = B.z;
+      (this.marker.material as THREE.MeshBasicMaterial).opacity = 0.95;
+    }
     if (this.mode === 'runup' && now >= this.release) this.mode = 'flight';
     if (this.mode === 'flight') {
       this.ball.visible = true;
@@ -818,7 +835,7 @@ export class CricketWorld {
       // Pitch marker: where the ball lands, shown as it is released.
       this.marker.position.x = B.x;
       this.marker.position.z = B.z;
-      (this.marker.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - (now - this.release) / 1600);
+      (this.marker.material as THREE.MeshBasicMaterial).opacity = now < this.release + (this.arrival - this.release) * 0.6 ? 0.95 : Math.max(0, 0.95 - (now - this.release) / 1400);
     } else if (this.mode === 'outcome' && this.outcomePath) {
       const t = this.warp(now - this.outcomeStart);
       if (t < 0) this.ball.position.copy(this.deliveryPos(now));

@@ -188,12 +188,13 @@ function Router() {
         {screen.name === 'controls' && (
           <Board title="CONTROLS" onBack={menu}>
             <div className="bc-text">
-              <p><b>BATTING</b></p>
-              <p>On the left, choose <b>OFF</b> (left side), <b>STR</b> (straight) or <b>LEG</b> (right side), and <b>ATT</b> (attack) or <b>DEF</b> (block).</p>
-              <p>On the right, <b>POWER</b> hits the ball in the air for big sixes, but you can be caught.</p>
-              <p><b>Tap anywhere on the screen</b> to play the shot, just as the ball reaches the bat. The yellow ring on the pitch shows where it will bounce.</p>
-              <p><b>BOWLING</b>: pick your bowler each over, then TYPE, LINE and LENGTH, and press BOWL.</p>
-              <p className="dim">Keyboard: A / D direction, W power, S defend, Space hit.</p>
+              <p><b>KEYBOARD</b></p>
+              <p><b>SPACE</b>: hit the ball. Press it as the ball reaches the bat.</p>
+              <p><b>← / →</b> (or A / D): move the batsman across the crease. That is also the side you hit to: left, middle or right.</p>
+              <p><b>↑</b> (or W): POWER shot, in the air for sixes. <b>↓</b> (or S): defend.</p>
+              <p>Watch the <b>yellow spot</b> on the pitch: that is where the ball will bounce.</p>
+              <p><b>PHONE</b>: OFF / STR / LEG and ATT / DEF on the left, POWER on the right, tap anywhere to hit.</p>
+              <p><b>BOWLING</b>: against the computer, the AI bowls for your team and you watch (or skip to your batting). In 2 Players, the bowler picks the ball and presses BOWL.</p>
             </div>
           </Board>
         )}
@@ -215,7 +216,6 @@ function Router() {
               <Row label="Difficulty" value={s.difficulty} options={['easy', 'normal', 'pro'] as Difficulty[]} onChange={(v) => set({ difficulty: v })} />
               <Row label="Overs" value={String(overs)} options={['5', '10']} onChange={(v) => set({ overs: Number(v) })} />
               <Row label="Timing help" value={s.assist ? 'on' : 'off'} options={['on', 'off']} onChange={(v) => set({ assist: v === 'on' })} />
-              <Row label="Auto bowl" value={s.autoBowl ? 'on' : 'off'} options={['on', 'off']} onChange={(v) => set({ autoBowl: v === 'on' })} />
               <Row label="Sound" value={s.sound ? 'on' : 'off'} options={['on', 'off']} onChange={(v) => set({ sound: v === 'on' })} />
             </div>
           </Board>

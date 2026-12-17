@@ -484,3 +484,4 @@
 .beach .hitbtn.bowl { background: radial-gradient(circle at 40% 35%, #5fd3ff, #1a7fd6); border-color: #fff; }
 .beach .pad { bottom: 132px; background: none; padding-bottom: 0; }
 @media (orientation: landscape) and (max-height: 520px) { .beach .pad { bottom: 0; padding-left: 206px; } }
+.beach .bx-skip { position: absolute; right: 74px; bottom: 14px; z-index: 7; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 2px solid #fff; background: linear-gradient(180deg, #ffd45a, #ff9f1c); color: #3a1d00; font-weight: 900; font-size: 14px; box-shadow: 0 4px 0 #c4640c; }

@@ -8,7 +8,7 @@ import { windowScale } from '@/lib/career/progression';
 import { EVENTS } from '@/lib/career/events';
 import { teamById, venueById } from '@/lib/career/world';
 import type { MatchRecord } from '@/lib/career/types';
-import { aiShot } from '@/lib/engine/ai';
+import { aiBowlPlan, aiPickBowler, aiShot, simulateBall } from '@/lib/engine/ai';
 import { DELIVERIES, timingWindows } from '@/lib/engine/deliveries';
 import { repairField } from '@/lib/engine/field';
 import { bowlBall, confirmLbw, playHistorySummary, reviewLbw, runsNeeded, startOver, eligibleBowlers } from '@/lib/engine/match';
@@ -110,6 +110,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
   const [coachNote, setCoachNote] = useState<{ text: string; source: 'ai' | 'rules' } | null>(null);
   const sledgedRef = useRef(false);
   const beach = theme === 'beach';
+  const aiBowls = beach && (session?.setup.mode ?? spec.kind) === 'quick'; // vs AI on the beach: the computer bowls for you
   const [fieldNow, setFieldNow] = useState<Field | null>(null);
   const [crab, setCrab] = useState<number | null>(null);
   const [intro, setIntro] = useState(false);
@@ -232,6 +233,14 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
       if (!careerRef.current?.flags.seenBatTip) { setP('tip-bat'); return; }
       setP('wait');
       prepareBatBall();
+    } else if ((step === 'bowl-start' || step === 'bowl') && aiBowls && skipRef.current) {
+      // "Skip to my batting": play the rest of their innings straight away.
+      runSim2();
+    } else if (step === 'bowl-start' && aiBowls) {
+      commitSession(startPlayerOver(session)); // the AI picks your bowler too
+    } else if (step === 'bowl' && aiBowls) {
+      setP('bowl-setup');
+      bowlNow(undefined, true); // the AI bowls for your side; you watch their batters
     } else if (step === 'bowl-start') {
       skipRef.current = false;
       if (session.setup.mode !== 'career') { setP('pick-bowler'); return; } // you choose who bowls, like a captain
@@ -260,6 +269,24 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
   function pushTicker(st: MatchState, r: BallRecord) {
     const tone = r.result.wicket || r.result.lbw?.onFieldOut ? 'w' : r.result.runsOffBat >= 4 ? 'b' : '';
     setTicker((t) => [{ text: ballText(st, r, names), tone }, ...t].slice(0, 6));
+  }
+
+  /** Simulate every ball until it's your turn to bat (or the match ends). */
+  function runSim2() {
+    let sess = sessRef.current!;
+    let guard = 0;
+    while (guard++ < 400) {
+      const st0 = current(sess).state;
+      const step = nextStep(sess);
+      if (step === 'bowl-start') { sess = startPlayerOver(sess); continue; }
+      if (step !== 'bowl' && step !== 'sim') break;
+      const r = simulateBall(st0, batters, { pickBowler: (x) => aiPickBowler(x) });
+      sess = withState(sess, r.state.pendingReview ? confirmLbw(r.state) : r.state);
+      pushTicker(current(sess).state, r.record);
+    }
+    skipRef.current = false;
+    commitSession(sess);
+    setP('idle');
   }
 
   function runSim() {
@@ -428,15 +455,20 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
         else if (k === ' ' || k === 'enter') { e.preventDefault(); bowlNow(); }
         return;
       }
-      if (k === 'a' || k === 'arrowleft') setDir((d) => (d === 'left' ? 'straight' : 'left'));
-      else if (k === 'd' || k === 'arrowright') setDir((d) => (d === 'right' ? 'straight' : 'right'));
-      else if (k === 'w' || k === 'arrowup') setKind((x) => (x === 'loft' ? 'ground' : 'loft'));
-      else if (k === 's' || k === 'arrowdown') setKind((x) => (x === 'defend' ? 'ground' : 'defend'));
-      else if (k === ' ') { e.preventDefault(); hit(); }
+      if (k === 'a' || k === 'arrowleft') { e.preventDefault(); setDir((d) => (beach ? (d === 'right' ? 'straight' : 'left') : d === 'left' ? 'straight' : 'left')); }
+      else if (k === 'd' || k === 'arrowright') { e.preventDefault(); setDir((d) => (beach ? (d === 'left' ? 'straight' : 'right') : d === 'right' ? 'straight' : 'right')); }
+      else if (k === 'w' || k === 'arrowup') { e.preventDefault(); setKind((x) => (x === 'loft' ? 'ground' : 'loft')); }
+      else if (k === 's' || k === 'arrowdown') { e.preventDefault(); setKind((x) => (x === 'defend' ? 'ground' : 'defend')); }
+      else if (k === ' ' || e.code === 'Space') { e.preventDefault(); hit(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  // The batter shuffles across the crease with the chosen direction (left / right keys).
+  useEffect(() => {
+    worldRef.current?.setBatterShift(dir === 'left' ? 1 : dir === 'right' ? -1 : 0);
+  }, [dir]);
 
   // Reset the shot choice after each ball.
   useEffect(() => {
@@ -464,15 +496,16 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
     if (s.settings.autoBowl) later(() => { if (phaseRef.current === 'bowl-setup') bowlNow(sug); }, 1400);
   }
 
-  function bowlNow(force?: { type: BowlType; line: Line; length: Length }) {
+  function bowlNow(force?: { type: BowlType; line: Line; length: Length }, byAi = false) {
     startAudio();
     if (phaseRef.current !== 'bowl-setup') return;
     const sess = sessRef.current!;
     const st = current(sess).state;
     const bowler = bowlerNow();
     const type = force?.type ?? bType, line = force?.line ?? bLine, length = force?.length ?? bLength;
-    const d = deliveryFor(bowler.type, type, line, length);
-    const field = repairField(FIELD_FOR[d], st);
+    const aiPlan = byAi ? aiBowlPlan(bowler, st, mulberry32((st.seed ^ Math.imul(st.deliveries + 3, 0x85ebca6b)) >>> 0)) : null;
+    const d = aiPlan ? aiPlan.deliveryId : deliveryFor(bowler.type, type, line, length);
+    const field = aiPlan ? aiPlan.field : repairField(FIELD_FOR[d], st);
     if (sess.setup.mode === 'versus') {
       // Two players: the other person bats this ball. No tip, so the delivery stays a surprise.
       setHint(null);
@@ -585,6 +618,9 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
         </>
       )}
       {crab !== null && <Crab runs={crab} />}
+      {aiBowls && st && battingSide === 'them' && (phase === 'bowl-live' || phase === 'anim' || phase === 'bowl-setup') && (
+        <button className="bx-skip" onClick={() => { skipRef.current = true; }}>Skip to my batting ›</button>
+      )}
       {intro && <div className="bx-intro"><h3>{spec.competition}</h3><h1>{venue.name}</h1><p>{us.nation} v {them.nation}</p></div>}
       {st && !beach && (
         <>
