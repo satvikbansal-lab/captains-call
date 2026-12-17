@@ -439,3 +439,14 @@ export function quickRun(s: MatchState, safe: boolean): MatchState {
   if (safe) return checkResult({ ...swapStrike(s), runs: s.runs + 1 });
   return checkResult(applyWicket(s, s.strikerId));
 }
+
+/**
+ * Arcade running: the batters take `delta` more (or fewer) runs than the shot was
+ * worth. An odd change swaps the ends. Used when you choose how many to run.
+ */
+export function adjustRuns(s: MatchState, delta: number): MatchState {
+  if (!delta || s.wicketsInHand <= 0 || s.pendingReview) return s;
+  let n: MatchState = { ...s, runs: Math.max(0, s.runs + delta), status: 'live' };
+  if (Math.abs(delta) % 2 === 1) n = swapStrike(n);
+  return checkResult(n);
+}

@@ -32,7 +32,7 @@ export function gapAt(field: Field, angle: number, lofted: boolean): number {
   return best;
 }
 
-function bestAngleIn(ranges: Range[], field: Field, lofted: boolean): number | null {
+export function bestAngleIn(ranges: Range[], field: Field, lofted: boolean): number | null {
   let pick: number | null = null, score = -1;
   for (const [lo, hi] of ranges) for (let a = lo; a <= hi; a += 5) {
     const g = gapAt(field, a, lofted);
@@ -143,4 +143,29 @@ export function suggestBowl(bowler: BowlerType, weakVs: DeliveryId[], bouncerUse
   }
   const [t, l, len] = opts[0];
   return { type: t, line: l, length: len, text: bowler === 'spin' ? 'Attack the stumps.' : 'A yorker on the stumps is hard to hit.' };
+}
+
+/**
+ * Free aiming (arcade): you point at a part of the ground and the shot goes there.
+ * Pro: exactly there. Normal: if that's close to a sensible place for this ball,
+ * it is pulled onto it. Easy: pulled from further away, and it steps round a
+ * fielder standing right in the way.
+ */
+export function aimAt(angle: number, kind: Kind, deliveryId: DeliveryId, field: Field, assist: Assist): number {
+  if (assist === 'pro') return angle;
+  const spec = DELIVERIES[deliveryId];
+  const lofted = kind === 'loft';
+  const ranges = [...spec.best, ...spec.ok];
+  let a = angle;
+  if (!ranges.some(([lo, hi]) => angle >= lo && angle <= hi)) {
+    let best: number | null = null, bd = Infinity;
+    for (const [lo, hi] of ranges) { const c = Math.max(lo, Math.min(hi, angle)); const d = Math.abs(c - angle); if (d < bd) { bd = d; best = c; } }
+    if (best !== null && bd <= (assist === 'easy' ? 40 : 22)) a = best;
+  }
+  if (assist === 'easy' && gapAt(field, a, lofted) < 8) {
+    let pick = a, score = -1;
+    for (let d = -20; d <= 20; d += 5) { const g = gapAt(field, a + d, lofted); if (g > score) { score = g; pick = a + d; } }
+    a = pick;
+  }
+  return a;
 }

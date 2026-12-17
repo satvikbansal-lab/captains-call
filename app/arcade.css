@@ -133,3 +133,6 @@
 .ar-mode .pw.run.ready { opacity: 1; background: #ffd23f; color: #3a2600; border-color: #fff; animation: ar-pulse .6s ease-in-out infinite alternate; }
 .ar-mode .pw.run.running { opacity: 1; background: #3ddc84; color: #063; border-color: #fff; }
 @keyframes ar-pulse { from { transform: scale(1); } to { transform: scale(1.08); } }
+
+.ar-mode span.aim { display: inline-flex; align-items: center; gap: 8px; min-width: 210px; justify-content: space-between; pointer-events: auto; }
+.ar-mode span.aim button { border: 0; background: rgba(255,255,255,0.25); color: #fff; font: 900 14px Arial; border-radius: 6px; padding: 2px 8px; cursor: pointer; }

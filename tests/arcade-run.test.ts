@@ -31,3 +31,33 @@ describe('slower fielders', () => {
     expect(slow.runsOffBat).toBeGreaterThanOrEqual(normal.runsOffBat);
   });
 });
+
+import { adjustRuns } from '@/lib/engine/match';
+import { aimAt } from '@/lib/engine/controls';
+
+describe('one press = one run', () => {
+  it('no press on a 2-run shot takes the 2 back off, strike unchanged', () => {
+    const s = adjustRuns({ ...fresh(), runs: 2 }, -2);
+    expect(s.runs).toBe(0);
+    expect(s.strikerId).toBe('a');
+  });
+  it('one run of two possible swaps ends', () => {
+    const s = adjustRuns({ ...fresh(), runs: 2 }, -1);
+    expect(s.runs).toBe(1);
+    expect(s.strikerId).toBe('b');
+  });
+  it('a win only counts if you ran it', () => {
+    const s = adjustRuns({ ...fresh(), runs: 10, status: 'won', ballsLeft: 3 }, -1);
+    expect(s.status).toBe('live');
+  });
+});
+
+describe('free aiming', () => {
+  it('pro hits exactly where you aim', () => {
+    expect(aimAt(90, 'ground', 'good-length' as never, [] as never, 'pro')).toBe(90);
+  });
+  it('normal keeps your direction on the same side', () => {
+    const a = aimAt(55, 'ground', 'good-length' as never, [] as never, 'normal');
+    expect(a).toBeGreaterThan(0);
+  });
+});

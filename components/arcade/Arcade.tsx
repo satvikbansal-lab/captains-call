@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TEAMS, squadFor } from '@/lib/career/world';
 import { DELIVERIES, flightTimeMs, timingWindows } from '@/lib/engine/deliveries';
 import { FIELD_POSITIONS } from '@/lib/engine/field';
-import { bowlBall, confirmLbw, createMatch, eligibleBowlers, playHistorySummary, quickRun, runsNeeded, startOver } from '@/lib/engine/match';
-import { aimFor, recommend, type Dir, type Kind } from '@/lib/engine/controls';
+import { adjustRuns, bowlBall, confirmLbw, createMatch, eligibleBowlers, playHistorySummary, quickRun, runsNeeded, startOver } from '@/lib/engine/match';
+import { recommend, type Dir, type Kind, aimAt, bestAngleIn } from '@/lib/engine/controls';
 import { simulateBall } from '@/lib/engine/ai';
 import type { BallRecord, DeliveryId, Field, MatchState, ShotInput } from '@/lib/engine/types';
 import type { CoachPlan, CoachRequest } from '@/lib/ai/fallbackCoach';
@@ -59,6 +59,16 @@ const DIFF: Record<Diff, { scale: number; slow: number; assist: Diff; reach: num
   normal: { scale: 1.15, slow: 1.05, assist: 'normal', reach: 1 },
   pro: { scale: 0.92, slow: 1, assist: 'pro', reach: 1 },
 };
+/** Where you can aim. Angle: 0 = straight back past the bowler, + = off side (screen right). */
+const ZONES: { a: number; n: string }[] = [
+  { a: -135, n: 'FINE LEG' }, { a: -90, n: 'SQUARE LEG' }, { a: -55, n: 'MIDWICKET' }, { a: -22, n: 'LONG ON' },
+  { a: 0, n: 'STRAIGHT' }, { a: 22, n: 'LONG OFF' }, { a: 55, n: 'COVER' }, { a: 90, n: 'POINT' }, { a: 135, n: 'THIRD MAN' },
+];
+const STRAIGHT = 4;
+const zoneNear = (a: number) => ZONES.reduce((bi, z, i) => (Math.abs(z.a - a) < Math.abs(ZONES[bi].a - a) ? i : bi), 0);
+const sideOf = (a: number): Dir => (a < -10 ? 'left' : a > 10 ? 'right' : 'straight');
+const RUN_MS = 650; // one run between the wickets
+
 /**
  * How far each fielder has moved toward the ball (0..1) at time u of the shot.
  * rank 0 = the nearest fielder: sprints to it. rank 1 backs up. Everyone else takes a few steps.
@@ -255,7 +265,7 @@ export default function Arcade() {
               <div><b>{profile.name || 'Your career'}</b><span>{profile.matches} played · {profile.wins} won · {profile.runs} runs · {profile.sixes} sixes · best {profile.best}{profile.titles ? ` · 🏆 ×${profile.titles}` : ''}</span></div>
             </div>
           )}
-          <div className="ar-keys"><kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> move &amp; aim <kbd>↑</kbd> power <kbd>↓</kbd> block <kbd>Shift</kbd> run</div>
+          <div className="ar-keys"><kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> aim <kbd>↑</kbd> power <kbd>↓</kbd> block <kbd>Shift</kbd> run</div>
         </div>
       )}
 
@@ -267,10 +277,10 @@ export default function Arcade() {
             <p><b>World Cup:</b> 3 group matches, the top two go to the semi-final, then the final.</p>
             <ul>
               <li><kbd>Space</kbd> <b>Hit</b> the ball. Press as the ball reaches the bat. The yellow spot shows where it will bounce.</li>
-              <li><kbd>←</kbd> <kbd>→</kbd> <b>Move</b> the batsman across the crease. That is also where you hit: left side, straight or right side.</li>
+              <li><kbd>←</kbd> <kbd>→</kbd> <b>Aim</b>: pick where to hit it, from fine leg round to third man (9 directions). The yellow arrow on the grass and on the mini map shows your aim.</li>
               <li><kbd>↑</kbd> <b>Power</b> on / off: hit it in the air for six (you can be caught).</li>
               <li><kbd>↓</kbd> <b>Block</b> on / off: safe, but no runs.</li>
-              <li><kbd>Shift</kbd> <b>Run</b>: after you hit it (not a four or six), press Shift to push for one more run. A block plus Shift is a cheeky single. Risky if the ball didn&apos;t go far: you can be run out.</li>
+              <li><kbd>Shift</kbd> <b>Run</b>: one press = one run. No press, no run. Press twice for two, and so on. Run more than the shot is worth and you can be run out. The batters running show in a small window on the side.</li>
               <li><b>Timing meter</b> on the right: the marker drops from TOO EARLY to TOO LATE as the ball comes. Hit in the green for full power. With POWER on, green (and often gold) timing goes for SIX.</li>
               <li><kbd>Esc</kbd> pause. Mouse works too: click to hit.</li>
             </ul>
@@ -439,7 +449,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const team = TEAMS[level.team];
   const us = TEAMS[level.mine ?? (level.team === 'surfers' ? 'gulls' : 'surfers')];
-  const [hud, setHud] = useState({ runs: 0, wkts: 0, balls: 0, need: level.target, left: level.balls, striker: '', bowler: '', freeHit: false, power: false, block: false, dir: 'straight' as Dir });
+  const [hud, setHud] = useState({ runs: 0, wkts: 0, balls: 0, need: level.target, left: level.balls, striker: '', bowler: '', freeHit: false, power: false, block: false, aim: STRAIGHT });
   const [ai, setAi] = useState<{ text: string; source: 'ai' | 'rules' } | null>(null);
   const [paused, setPaused] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: string; id: number } | null>(null);
@@ -452,7 +462,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     phaseAt: 0,
     ball: null as Ball | null,
     plan: null as Promise<CoachPlan> | null,
-    dir: 'straight' as Dir,
+    aim: STRAIGHT,    // index into ZONES
     kind: 'ground' as Kind,
     shift: 0,         // batter position, animated toward dir
     swingAt: 0,
@@ -470,10 +480,10 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     fours: 0,
     sixes: 0,
     milestones: new Set<number>(),
-    runEligible: false, // the last ball can be run on (Shift)
-    runCall: false,     // you pressed Shift: going for an extra run
+    // running: each Shift press = one run. safe = how many the shot was worth.
+    run: { ok: false, safe: 0, presses: [] as number[], outOn: null as number | null },
   });
-  const [runPrompt, setRunPrompt] = useState<'off' | 'ready' | 'running'>('off');
+  const [runPrompt, setRunPrompt] = useState(-1); // -1: can't run; otherwise runs called so far
 
   const flash = useCallback((text: string, tone: string) => setToast({ text, tone, id: Math.random() }), []);
 
@@ -508,16 +518,23 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   function syncHud() {
     const g = G.current, st = g.st!;
     const balls = level.balls - st.ballsLeft;
-    setHud({ runs: st.runs, wkts: level.wickets - st.wicketsInHand, balls, need: Math.max(0, level.target - st.runs), left: st.ballsLeft, striker: g.names[st.strikerId] ?? '', bowler: g.names[st.currentBowlerId ?? st.lastOverBowlerId ?? ''] ?? '', freeHit: st.freeHit, power: g.kind === 'loft', block: g.kind === 'defend', dir: g.dir });
+    setHud({ runs: st.runs, wkts: level.wickets - st.wicketsInHand, balls, need: Math.max(0, level.target - st.runs), left: st.ballsLeft, striker: g.names[st.strikerId] ?? '', bowler: g.names[st.currentBowlerId ?? st.lastOverBowlerId ?? ''] ?? '', freeHit: st.freeHit, power: g.kind === 'loft', block: g.kind === 'defend', aim: g.aim });
   }
 
   // ---- input
   const callRun = useCallback(() => {
-    const g = G.current;
-    if (g.paused || !g.runEligible || g.runCall) return;
-    g.runCall = true;
-    setRunPrompt('running');
-    flash('RUN!', 'gold');
+    const g = G.current, R = g.run;
+    if (g.paused || !R.ok || R.outOn !== null || R.presses.length >= Math.min(4, R.safe + 2)) return;
+    R.presses.push(performance.now());
+    const n = R.presses.length;
+    if (n > R.safe) {
+      // one more than the shot was worth: risky. Two more: almost certain run out.
+      const risk = n === R.safe + 1 ? ([0.3, 0.2, 0.3, 0.45][R.safe] ?? 0.4) * (level.assist === 'easy' ? 0.5 : level.assist === 'normal' ? 0.8 : 1) : 0.85;
+      if (Math.random() < risk) R.outOn = n;
+      flash(n === 1 ? 'QUICK SINGLE?' : `RISKY ${n}!`, 'red');
+    } else flash(n === 1 ? 'RUN 1' : `RUN ${n}`, 'gold');
+    setRunPrompt(n);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flash]);
 
   const hit = useCallback(() => {
@@ -539,8 +556,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       if (k === ' ' || e.code === 'Space') { e.preventDefault(); startAudio(); hit(); return; }
       if (k === 'Shift') { e.preventDefault(); callRun(); return; }
       if (k === 'Escape' || k === 'p' || k === 'P') { g.paused = !g.paused; setPaused(g.paused); return; }
-      if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); g.dir = g.dir === 'right' ? 'straight' : 'left'; syncHud(); }
-      else if (k === 'ArrowRight' || k === 'd' || k === 'D') { e.preventDefault(); g.dir = g.dir === 'left' ? 'straight' : 'right'; syncHud(); }
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); g.aim = Math.max(0, g.aim - 1); syncHud(); }
+      else if (k === 'ArrowRight' || k === 'd' || k === 'D') { e.preventDefault(); g.aim = Math.min(ZONES.length - 1, g.aim + 1); syncHud(); }
       else if (k === 'ArrowUp' || k === 'w' || k === 'W') { e.preventDefault(); g.kind = g.kind === 'loft' ? 'ground' : 'loft'; syncHud(); }
       else if (k === 'ArrowDown' || k === 's' || k === 'S') { e.preventDefault(); g.kind = g.kind === 'defend' ? 'ground' : 'defend'; syncHud(); }
     };
@@ -555,8 +572,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   function resolve(errMs: number | null) {
     const g = G.current, b = g.ball!, st = g.st!;
     const shot: ShotInput | null = errMs === null ? null : (() => {
-      const aim = aimFor(g.dir, g.kind, b.deliveryId, b.field, level.assist);
-      return { angle: aim.angle, lofted: g.kind === 'loft', defend: g.kind === 'defend', timingErrMs: errMs };
+      const angle = aimAt(ZONES[g.aim].a, g.kind, b.deliveryId, b.field, level.assist);
+      return { angle, lofted: g.kind === 'loft', defend: g.kind === 'defend', timingErrMs: errMs };
     })();
     let { state, record } = bowlBall(st, { deliveryId: b.deliveryId, field: b.field, shot, windowScale: level.scale, fieldReach: level.reach ?? 1, powerSix: true });
     if (state.pendingReview) state = confirmLbw(state);
@@ -565,16 +582,16 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     const r = record.result;
     const now = performance.now();
     if (shot) {
-      g.swingAt = now; g.swingDir = g.dir;
+      g.swingAt = now; g.swingDir = sideOf(ZONES[g.aim].a);
       const a = Math.abs(shot.timingErrMs);
       const w = timingWindows(b.kmh, false, level.scale);
       if (r.quality !== 'miss') batCrack(a <= w.perfect ? 1 : a <= w.good ? 0.7 : 0.35);
       if (a <= w.perfect) flash('PERFECT', 'green'); else if (a <= w.good) flash(shot.timingErrMs < 0 ? 'GOOD · EARLY' : 'GOOD · LATE', 'gold'); else flash(shot.timingErrMs < 0 ? 'TOO EARLY' : 'TOO LATE', 'red');
     }
     const contact = shot && r.quality !== 'miss' && !r.extraType;
-    g.runCall = false;
-    g.runEligible = !!contact && !r.wicket && !r.lbw && r.runsOffBat < 4;
-    setRunPrompt(g.runEligible ? 'ready' : 'off');
+    const canRun = !!contact && !r.wicket && !r.lbw && r.runsOffBat < 4;
+    g.run = { ok: canRun, safe: r.runsOffBat, presses: [], outOn: null };
+    setRunPrompt(canRun ? 0 : -1);
     g.phase = 'shot';
     g.phaseAt = now;
     if (contact && !(r.wicket === 'bowled' || r.wicket === 'lbw')) {
@@ -609,24 +626,30 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     if (g.ended) return;
     const b = g.ball!;
     const r = b.record!.result;
+    // wait for the batters to finish the runs you called
+    if (g.run.ok && g.run.presses.length) {
+      const rs = runState(g.run, performance.now());
+      if (performance.now() < rs.end + 350) { setTimeout(() => afterBall(), rs.end + 360 - performance.now()); return; }
+    }
     const youId = `${us.id}-bat0`;
     const wasYou = g.st?.strikerId === youId;
     const shortName = (g.names[g.st?.strikerId ?? ''] ?? '').split(' ').slice(-1)[0].toUpperCase();
-    // Shift: the extra run, safe or run out (riskier when the ball didn't go far)
-    let extra = 0, runOut = false;
-    if (g.runCall && g.runEligible) {
-      const base = ([0.3, 0.2, 0.3, 0.45][r.runsOffBat] ?? 0.4) * (level.assist === 'easy' ? 0.5 : level.assist === 'normal' ? 0.8 : 1);
-      const safe = Math.random() >= base;
-      const before = b.next!;
-      b.next = quickRun(before, safe);
-      if (b.next !== before) { if (safe) extra = 1; else runOut = true; }
+    // Running: you only get the runs you called with Shift.
+    let actual = r.runsOffBat, runOut = false;
+    const ran = g.run.ok;
+    if (ran) {
+      const done = g.run.presses.length - (g.run.outOn !== null ? 1 : 0);
+      b.next = adjustRuns(b.next!, done - g.run.safe);
+      if (g.run.outOn !== null) { b.next = quickRun(b.next, false); runOut = true; }
+      actual = done;
     }
-    g.runEligible = false; g.runCall = false; setRunPrompt('off');
+    const safeWas = g.run.safe;
+    g.run = { ok: false, safe: 0, presses: [], outOn: null }; setRunPrompt(-1);
     if (r.runsOffBat === 4) g.fours++;
     if (r.runsOffBat === 6) g.sixes++;
     if (wasYou) {
       if (r.extraType !== 'wide') g.me.balls++;
-      g.me.runs += r.runsOffBat + extra;
+      g.me.runs += actual;
       if (runOut) g.me.out = true;
       if (r.runsOffBat === 4) g.me.fours++;
       if (r.runsOffBat === 6) g.me.sixes++;
@@ -637,7 +660,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     const st = g.st;
     if (r.wicket || r.lbw?.onFieldOut) { flash(r.wicket === 'caught' ? 'CAUGHT!' : r.wicket === 'bowled' ? 'BOWLED!' : 'OUT!', 'red'); roar(0.8); g.shake = performance.now() + 400; }
     else if (runOut) { flash('RUN OUT!', 'red'); roar(0.8); g.shake = performance.now() + 400; setComment('Went for the extra run... direct hit! Run out.'); }
-    else if (extra) { flash(`+1 QUICK RUN · ${r.runsOffBat + 1} RUN${r.runsOffBat ? 'S' : ''}`, 'gold'); setComment(r.runsOffBat ? `Pushed hard for ${r.runsOffBat + 1}. Made it!` : 'Tapped and run! A cheeky single.'); }
+    else if (ran && actual > 0) { flash(`${actual} RUN${actual > 1 ? 'S' : ''}`, 'gold'); setComment(actual > safeWas ? `Pushed hard for ${actual}. Made it!` : actual === safeWas ? `${actual} run${actual > 1 ? 's' : ''}, well run.` : `Only ${actual} taken. There were ${safeWas} there.`); }
+    else if (ran && safeWas > 0) setComment(`No run taken. There ${safeWas > 1 ? `were ${safeWas}` : 'was one'} there. Press SHIFT to run!`);
     else if (r.runsOffBat === 6) { flash(shortName ? `SIX! ${shortName}` : 'SIX!', 'six'); roar(1); burst(g, kitOf(us.id).accent); burst(g, '#ffd23f'); }
     else if (r.runsOffBat === 4) { flash(shortName ? `FOUR! ${shortName}` : 'FOUR!', 'four'); roar(0.7); burst(g, kitOf(us.id).shirt); }
     else if (r.extraType === 'wide') flash('WIDE +1', 'white');
@@ -690,7 +714,11 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     g.phaseAt = now;
     setAi({ text: plan.reason, source: plan.source });
     const rec = level.assist === 'easy' ? recommend(plan.deliveryId, plan.field) : null;
-    setTip(rec ? rec.text.replace('LEFT (off side)', 'RIGHT →').replace('RIGHT (leg side)', 'LEFT ←').replace('LOFT it', 'POWER ↑') : null);
+    if (rec) {
+      const spec = DELIVERIES[plan.deliveryId];
+      const ang = bestAngleIn(spec.best, plan.field, rec.kind === 'loft') ?? (spec.best[0][0] + spec.best[0][1]) / 2;
+      setTip(`${spec.label}: aim ${ZONES[zoneNear(ang)].n}${rec.kind === 'loft' ? ' with POWER ↑' : rec.kind === 'defend' ? ' and BLOCK ↓' : ' along the ground'}`);
+    } else setTip(null);
     syncHud();
   }
 
@@ -735,7 +763,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
         if (now > b.arrival + w.edge + 60) { b.pressed = -1; resolve(null); }
       }
       // batter shuffles toward the chosen side
-      const tgt = g.dir === 'left' ? -0.42 : g.dir === 'right' ? 0.42 : 0;
+      const sd = sideOf(ZONES[g.aim].a);
+      const tgt = sd === 'left' ? -0.42 : sd === 'right' ? 0.42 : 0;
       g.shift += (tgt - g.shift) * Math.min(1, dt * 12);
       // slow motion for sixes
       if (g.slowmo && now > g.slowmo + 700) g.slowmo = 0;
@@ -748,7 +777,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       else drawPitchView(ctx, W, H, g, now, deco);
       const bb = g.ball;
       if (!inField && bb && (g.phase === 'flight' || g.phase === 'runup' || (bb.pressed !== null && now < bb.pressed + 1100))) timingMeter(ctx, W, H, bb, now, level);
-      miniMap(ctx, W, H, g, now, kitOf(team.id), kitOf(us.id));
+      miniMap(ctx, W, H, g, now, kitOf(team.id), kitOf(us.id), g.fieldAnim ? null : aimAt(ZONES[g.aim].a, g.kind, g.ball?.deliveryId ?? 'good-length', g.ball?.field ?? [], 'pro'));
+      if (g.run.ok && g.fieldAnim) runInset(ctx, W, H, g.run, now, kitOf(us.id), runPrompt);
       // particles
       for (const p of g.particles) {
         p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
@@ -887,6 +917,16 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     const stumpsHitT = g.stumpsAt && now > g.stumpsAt ? (now - g.stumpsAt) / 600 : 0;
     stumps(ctx, P(0, C - 1.22), true, stumpsHitT);
     if (shadow) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(shadow.x, shadow.y, 0.07 * shadow.s, 0.025 * shadow.s, 0, 0, 7); ctx.fill(); }
+    // where you're aiming: an arrow on the grass from the batter
+    if (g.phase !== 'shot' && g.phase !== 'done') {
+      const a = (ZONES[g.aim].a * Math.PI) / 180, bx = -0.5 + g.shift;
+      const L = Math.abs(ZONES[g.aim].a) > 100 ? 3.5 : 7;
+      const p0 = P(bx + Math.sin(a) * 1.2, C + Math.cos(a) * 1.2), p1 = P(bx + Math.sin(a) * L, C + Math.cos(a) * L);
+      const p2 = P(bx + Math.sin(a - 0.12) * (L - 1.2), C + Math.cos(a - 0.12) * (L - 1.2)), p3 = P(bx + Math.sin(a + 0.12) * (L - 1.2), C + Math.cos(a + 0.12) * (L - 1.2));
+      ctx.strokeStyle = 'rgba(255,224,60,0.85)'; ctx.lineWidth = 4; ctx.setLineDash([10, 8]);
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255,224,60,0.95)'; ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.closePath(); ctx.fill();
+    }
     // batter (back view), shuffles with ← →
     const bat = P(-0.5 + g.shift, C + 0.2);
     const swingT = g.swingAt ? (now - g.swingAt) / 260 : -1;
@@ -1007,13 +1047,14 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, catching, kitOf(team.id).trousers, moving && !catching ? now / (rank === 0 ? 70 : 110) + i : -1) });
     });
     // batters running
-    const legs = fa.runs < 4 && !fa.caught ? fa.runs + (g.runCall ? 1 : 0) : 0;
-    const k = legs ? Math.min(legs, u * legs * 1.1) : 0;
+    const rsM = runState(g.run, now);
+    const legs = g.run.ok ? g.run.presses.length : 0;
+    const k = rsM.prog;
     const leg = Math.floor(k), frac = k - leg;
     const run = legs ? (leg % 2 === 0 ? frac : 1 - frac) * 19 : 0;
     for (const [x, z] of [[-0.6, run], [0.6, 19 - run]] as [number, number][]) {
       const p = proj(x, z); if (!p) continue;
-      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(us.id).shirt, false, kitOf(us.id).trousers) });
+      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(us.id).shirt, false, kitOf(us.id).trousers, legs && k < legs ? now / 70 : -1) });
     }
     // stumps at both ends
     for (const z of [-1.2, 20.1]) { const p = proj(0, z); if (p) sprites.push({ rz: p.rz, draw: () => stumps(ctx, p, false, 0) }); }
@@ -1040,10 +1081,10 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   return (
     <div className="ar game" onPointerDown={(e) => {
       if ((e.target as HTMLElement).closest('button')) return;
-      // Mouse / touch: click the left, middle or right of the screen to hit that way.
+      // Mouse / touch: click where across the screen you want to hit it.
       const g = G.current;
       const x = e.clientX / window.innerWidth;
-      g.dir = x < 0.36 ? 'left' : x > 0.64 ? 'right' : 'straight';
+      g.aim = zoneNear((x - 0.5) * 2 * 150);
       startAudio();
       hit();
     }}>
@@ -1066,12 +1107,10 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       <div className="ar-bottom">
         <div className="ar-batter"><b>{hud.striker}</b> facing <b>{hud.bowler}</b>{hud.freeHit && <span className="fh">FREE HIT</span>}</div>
         <div className="ar-mode">
-          <span className={hud.dir === 'left' ? 'on' : ''}>← LEFT</span>
-          <span className={hud.dir === 'straight' ? 'on' : ''}>STRAIGHT</span>
-          <span className={hud.dir === 'right' ? 'on' : ''}>RIGHT →</span>
+          <span className="on aim"><button onClick={() => { G.current.aim = Math.max(0, G.current.aim - 1); syncHud(); }}>←</button> AIM: {ZONES[hud.aim].n} <button onClick={() => { G.current.aim = Math.min(ZONES.length - 1, G.current.aim + 1); syncHud(); }}>→</button></span>
           <button className={`pw ${hud.power ? 'on' : ''}`} onClick={() => { G.current.kind = G.current.kind === 'loft' ? 'ground' : 'loft'; syncHud(); }}>↑ POWER {hud.power ? 'ON' : 'OFF'}</button>
           <button className={`pw ${hud.block ? 'on blk' : ''}`} onClick={() => { G.current.kind = G.current.kind === 'defend' ? 'ground' : 'defend'; syncHud(); }}>↓ BLOCK</button>
-          <button className={`pw run ${runPrompt}`} onClick={callRun} disabled={runPrompt === 'off'}>⇧ SHIFT · RUN{runPrompt === 'running' ? 'NING!' : ''}</button>
+          <button className={`pw run ${runPrompt < 0 ? 'off' : runPrompt === 0 ? 'ready' : 'running'}`} onClick={callRun} disabled={runPrompt < 0}>⇧ SHIFT · RUN{runPrompt > 0 ? ` ${runPrompt}` : ''}</button>
         </div>
         <div className="ar-comment">{tip ? <><b>Tip:</b> {tip}</> : comment}</div>
       </div>
@@ -1270,7 +1309,7 @@ function timingMeter(ctx: CanvasRenderingContext2D, W: number, H: number, b: Bal
 }
 
 /** Small round map, bottom left: the field, the fielders and where the ball goes. */
-function miniMap(ctx: CanvasRenderingContext2D, W: number, H: number, g: { ball: Ball | null; fieldAnim: null | { start: number; dur: number; angle: number; dist: number; caught: boolean; runs: number; fielder?: { x: number; y: number } } }, now: number, bowlKit: Kit, batKit: Kit) {
+function miniMap(ctx: CanvasRenderingContext2D, W: number, H: number, g: { ball: Ball | null; fieldAnim: null | { start: number; dur: number; angle: number; dist: number; caught: boolean; runs: number; fielder?: { x: number; y: number } } }, now: number, bowlKit: Kit, batKit: Kit, aim: number | null) {
   const R = Math.min(70, H * 0.1), cx = 24 + R, cy = H - 64 - R;
   ctx.save();
   ctx.fillStyle = 'rgba(8,20,40,0.55)'; ctx.beginPath(); ctx.arc(cx, cy, R + 8, 0, 7); ctx.fill();
@@ -1308,12 +1347,75 @@ function miniMap(ctx: CanvasRenderingContext2D, W: number, H: number, g: { ball:
     ctx.beginPath(); ctx.arc(p.x, p.y, 3.6, 0, 7); ctx.fill(); ctx.stroke();
   }
   const bat = XY(0, 0.06);
+  if (aim !== null) {
+    const a = (aim * Math.PI) / 180, tip = XY(Math.sin(a) * 0.82, 0.06 - Math.cos(a) * 0.82);
+    ctx.strokeStyle = '#ffe03c'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(bat.x, bat.y); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+    ctx.fillStyle = '#ffe03c'; ctx.beginPath(); ctx.arc(tip.x, tip.y, 4, 0, 7); ctx.fill();
+  }
   ctx.fillStyle = batKit.shirt; ctx.strokeStyle = batKit.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bat.x, bat.y, 4, 0, 7); ctx.fill(); ctx.stroke();
   if (ball) { const p = XY(ball.x, ball.y); ctx.fillStyle = '#fff36b'; ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x, p.y, 3.2, 0, 7); ctx.fill(); ctx.stroke(); }
   ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.font = '900 9px Arial'; ctx.textAlign = 'center';
   ctx.fillText('FIELD', cx, cy - R - 12);
   ctx.restore();
 }
+/** Where the batters are in the runs you called: prog = runs completed (fractional). */
+function runState(R: { presses: number[]; outOn: number | null }, now: number): { prog: number; end: number; outAt: number | null } {
+  let end = 0, prog = 0, outAt: number | null = null;
+  R.presses.forEach((p, i) => {
+    const s0 = Math.max(p, end); end = s0 + RUN_MS;
+    const f = Math.max(0, Math.min(1, (now - s0) / RUN_MS));
+    if (R.outOn === i + 1) { prog += Math.min(f, 0.82); outAt = s0 + RUN_MS * 0.82; } else prog += f;
+  });
+  return { prog, end, outAt };
+}
+
+/** Side-on picture-in-picture of the batters running between the wickets. */
+function runInset(ctx: CanvasRenderingContext2D, W: number, H: number, R: { safe: number; presses: number[]; outOn: number | null }, now: number, kit: Kit, called: number) {
+  const w = 300, h = 120, x0 = W - w - 22, y0 = H * 0.3;
+  ctx.save();
+  ctx.fillStyle = '#0b1a33'; roundRect(ctx, x0, y0, w, h, 14);
+  ctx.save(); ctx.beginPath(); ctx.rect(x0 + 4, y0 + 4, w - 8, h - 8); ctx.clip();
+  const sky = ctx.createLinearGradient(0, y0, 0, y0 + h); sky.addColorStop(0, '#3a8ee6'); sky.addColorStop(0.62, '#bfe4ff'); sky.addColorStop(0.62, '#f0d9a0'); sky.addColorStop(1, '#e6c987');
+  ctx.fillStyle = sky; ctx.fillRect(x0, y0, w, h); ctx.fillStyle = 'rgba(11,26,51,0.55)'; ctx.fillRect(x0, y0, w, 46); ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2; ctx.strokeRect(x0 + 1, y0 + 1, w - 2, h - 2);
+  // pitch, side on
+  const L = x0 + 34, Rr = x0 + w - 34, gy = y0 + h - 26;
+  ctx.fillStyle = '#5bb043'; ctx.fillRect(x0 + 8, gy, w - 16, 14);
+  ctx.fillStyle = '#d9c28a'; ctx.fillRect(L - 10, gy, Rr - L + 20, 6);
+  const rs = runState(R, now);
+  const out = rs.outAt !== null && now >= rs.outAt;
+  for (const [i, sx] of [[0, L], [1, Rr]] as [number, number][]) {
+    // which end the run-out happens at: where the last runner was heading
+    const broken = out && ((Math.floor(rs.prog) % 2 === 0) === (i === 1));
+    ctx.strokeStyle = '#f4e3b0'; ctx.lineWidth = 3;
+    for (const d of [-5, 0, 5]) {
+      ctx.save(); ctx.translate(sx + d, gy);
+      if (broken) ctx.rotate(d * 0.12 + Math.min(0.9, (now - rs.outAt!) / 300) * (d >= 0 ? 0.8 : -0.8));
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -26); ctx.stroke(); ctx.restore();
+    }
+  }
+  // the two batters
+  const tri = (p: number) => { const m = p % 2; return m < 1 ? m : 2 - m; };
+  const moving = rs.prog < R.presses.length - (R.outOn !== null ? 0.18 : 0) && R.presses.length > 0;
+  const pa = tri(rs.prog);
+  for (const [k, side] of [[pa, 0], [1 - pa, 1]] as [number, number][]) {
+    const x = L + 14 + (Rr - L - 28) * k;
+    person(ctx, x, gy, 26, kit.shirt, false, kit.trousers, moving ? now / 60 + side * 2 : -1);
+    // bat held out
+    ctx.strokeStyle = '#e9c983'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x + 6, gy - 30); ctx.lineTo(x + 18, gy - 12); ctx.stroke();
+  }
+  // text
+  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = '900 13px Arial';
+  ctx.fillText(R.presses.length ? 'RUNNING' : 'PRESS SHIFT TO RUN', x0 + 14, y0 + 22);
+  ctx.font = '700 11px Arial'; ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillText('1 press = 1 run', x0 + 14, y0 + 38);
+  ctx.textAlign = 'right'; ctx.font = '900 34px Arial Black, Arial'; ctx.fillStyle = '#ffd23f';
+  ctx.fillText(String(Math.floor(rs.prog + 0.001)), x0 + w - 14, y0 + 44);
+  if (out) { ctx.textAlign = 'center'; ctx.font = '900 26px Arial Black, Arial'; ctx.fillStyle = '#ff4d4d'; ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.strokeText('RUN OUT!', x0 + w / 2, y0 + 62); ctx.fillText('RUN OUT!', x0 + w / 2, y0 + 62); }
+  void called;
+  ctx.restore();
+}
+
 function fieldDot(id: string): { x: number; y: number } {
   if (id === 'keeper') return { x: 0, y: 0.12 };
   const p = FIELD_POSITIONS.find((f) => f.id === id);
