@@ -264,7 +264,7 @@ export default function Arcade() {
               <li><kbd>Esc</kbd> pause. Mouse works too: click to hit.</li>
             </ul>
             <p><b>The AI captain</b> bowls at you. Before every ball it looks at where you hit, whether you are early or late, and picks the delivery and the field to get you out. Its plan shows at the top right.</p>
-            <p className="ar-small">Real countries and jersey colours; every player and coach is made up.</p>
+            <p className="ar-small">Real countries and jersey colours. Player names are spoof spellings; the AI captains are made up.</p>
             <button className="ar-btn" onClick={() => setScreen({ name: 'title' })}>BACK</button>
           </div>
         </div>

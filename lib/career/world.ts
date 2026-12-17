@@ -31,6 +31,25 @@ const INTL: Record<string, [string[], string[]]> = {
   aus: [['Mitch', 'Lachie', 'Tom', 'Josh', 'Cam', 'Riley', 'Brodie', 'Hamish', 'Nate', 'Kyle', 'Zac'], ['Calder', 'Bryce', 'Kessler', 'Wren', 'Duggan', 'Petrie', 'Haddon', 'Morrow', 'Sayer', 'Tollner', 'Vickery']],
 };
 
+
+/**
+ * World Cup squads: spoof names, one letter or two off the real stars, the way
+ * unlicensed cricket games do it. Batting order first (7), then bowlers in the
+ * order fast, left-arm swing, medium, leg-spin, off-spin.
+ */
+export const ROSTERS: Record<string, { bat: string[]; bowl: string[] }> = {
+  india: { bat: ['Rohit Sharmi', 'Wirat Kohly', 'Shubhman Gil', 'Suryakumar Yadaw', 'Hardick Pandya', 'Ravindar Jadeja', 'MS Dhonu'], bowl: ['Jasprit Bumra', 'Arshdeep Singhh', 'Mohammad Shammi', 'Yuzvendra Chahul', 'Vashington Sundar'] },
+  aus: { bat: ['Travis Hed', 'David Warnar', 'Mitchel Marsh', 'Steve Smit', 'Glen Maxwel', 'Marcus Stoynis', 'Josh Inglees'], bowl: ['Pat Cumins', 'Mitchel Stark', 'Josh Hazelwod', 'Adam Zamper', 'Nathan Lyonn'] },
+  eng: { bat: ['Phil Solt', 'Jos Butler', 'Harry Brooke', 'Ben Stoks', 'Liam Livingstun', 'Moeen Alli', 'Jonny Bairstoe'], bowl: ['Jofra Archar', 'Sam Curren', 'Chris Wokes', 'Adil Rashed', 'Will Jaks'] },
+  sa: { bat: ['Quinton de Kok', 'Reeza Hendrix', 'Aiden Markrum', 'Heinrich Klassen', 'David Millar', 'Tristan Stubs', 'Ryan Rickleton'], bowl: ['Kagiso Rabadah', 'Marco Jansan', 'Lungi Ngidee', 'Tabraiz Shamsy', 'Keshav Maharaaj'] },
+  nz: { bat: ['Finn Alen', 'Devon Conwey', 'Kane Williamsun', 'Rachin Rawindra', 'Daryl Mitchel', 'Glenn Phillipps', 'Mitchel Santnar'], bowl: ['Lockie Fergusson', 'Trent Bolt', 'Tim Southy', 'Ish Sodhee', 'Michael Bracewel'] },
+  pak: { bat: ['Saim Ayyub', 'Mohammad Rizwaan', 'Babar Azum', 'Fakhar Zamaan', 'Iftikar Ahmed', 'Shadab Khaan', 'Imaad Waseem'], bowl: ['Haris Rauff', 'Shaheen Afridy', 'Naseem Shaah', 'Usama Mirr', 'Abrar Ahmed'] },
+  sl: { bat: ['Pathum Nisanka', 'Kusal Mendiss', 'Kusal Pereira', 'Charith Asalanke', 'Kamindu Mendez', 'Dasun Shanaker', 'Bhanuka Rajapakshe'], bowl: ['Matheesha Patirana', 'Dilshan Madushanke', 'Dushmanta Chamira', 'Wanindu Hasarangha', 'Maheesh Teekshana'] },
+  wi: { bat: ['Chris Gayl', 'Shai Hoppe', 'Nicolas Pooraan', 'Shimron Hetmayer', 'Rovman Powel', 'Andre Rusell', 'Kieron Polard'], bowl: ['Alzari Joseph', 'Obed McCoi', 'Jason Holdar', 'Hayden Walshe', 'Roston Chaze'] },
+  ban: { bat: ['Liton Dass', 'Tanzid Hassan', 'Najmul Shantoo', 'Towhid Hridoi', 'Shakib Al Hassan', 'Mahmudulla', 'Mushfiqur Raheem'], bowl: ['Taskin Ahmad', 'Mustafizur Rehman', 'Tanzim Sakeeb', 'Rishad Hosain', 'Mehidy Hassan'] },
+  afg: { bat: ['Rahmanulla Gurbaaz', 'Ibraheem Zadran', 'Gulbadin Naeb', 'Azmatulla Omarzay', 'Mohammad Nabbi', 'Najibulla Zadraan', 'Kareem Janat'], bowl: ['Naveen ul Huq', 'Fazalhaq Farooqui', 'Fareed Ahmed', 'Rashid Khaan', 'Mujeeb Ur Rehman'] },
+};
+
 const WEAKNESSES: DeliveryId[][] = [['short', 'bouncer'], ['yorker'], ['googly'], ['slower-ball'], ['outswinger'], ['wide-yorker'], []];
 
 /** A fictional XI, generated the same way every time for a team. */
@@ -46,6 +65,8 @@ export function squadFor(team: Team, seed: number): AiBatter[] {
     for (const b of team.bowlers) used.add(b.name);
     return finish(pickSea);
   }
+  const roster = ROSTERS[team.id];
+  if (roster) { let i = 0; return finish(() => roster.bat[i++] ?? pick()); }
   return finish(() => pick());
   function finish(namer: () => string): AiBatter[] {
     const roles = ['Opener', 'Opener', 'Top order', 'Top order', 'Finisher', 'All-rounder', 'Wicket-keeper'];
@@ -186,4 +207,10 @@ export const VENUES: Venue[] = [
 
 export function venueById(id: string): Venue {
   return VENUES.find((v) => v.id === id) ?? VENUES[0];
+}
+
+// World Cup nations bowl with their spoof-named attack.
+for (const [id, r] of Object.entries(ROSTERS)) {
+  const t = TEAMS[id];
+  if (t) t.bowlers = t.bowlers.map((b, i) => ({ ...b, name: r.bowl[i] ?? b.name }));
 }
