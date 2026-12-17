@@ -24,6 +24,34 @@ import { batCrack, roar, startAudio, stumpsHit } from '@/lib/client/audio';
 interface Level { n: number; team: string; mine?: string; title?: string; target: number; balls: number; wickets: number; pace: number; scale: number; slow: number; assist: 'easy' | 'normal' | 'pro'; blurb: string }
 
 const NATIONS = ['india', 'aus', 'eng', 'sa', 'nz', 'pak', 'sl', 'wi', 'ban', 'afg'];
+
+/** Playing kits, matched to each team's recent T20 World Cup shirt. */
+type Pattern = 'stripes' | 'slashes' | 'palms' | 'front' | 'fern' | 'sash' | 'plain';
+interface Kit { shirt: string; trousers: string; accent: string; pattern: Pattern; note: string }
+const KITS: Record<string, Kit> = {
+  india: { shirt: '#1747b8', trousers: '#0e2a6b', accent: '#ff8a1f', pattern: 'stripes', note: 'Deep blue with darker stripes and orange side panels' },
+  aus: { shirt: '#00843d', trousers: '#0b4d2a', accent: '#ffcd00', pattern: 'sash', note: 'Mostly green with gold' },
+  eng: { shirt: '#d4202f', trousers: '#13224a', accent: '#13224a', pattern: 'plain', note: 'Red and navy' },
+  sa: { shirt: '#f2c230', trousers: '#00563f', accent: '#00563f', pattern: 'plain', note: 'Light gold with green' },
+  nz: { shirt: '#161616', trousers: '#161616', accent: '#2ec4b6', pattern: 'fern', note: 'Black with coloured ferns' },
+  pak: { shirt: '#7cc95a', trousers: '#0b5d2a', accent: '#0b5d2a', pattern: 'slashes', note: 'Light green with dark green slashes' },
+  sl: { shirt: '#12307a', trousers: '#12307a', accent: '#ffd400', pattern: 'front', note: 'Dark blue with a bright yellow front' },
+  wi: { shirt: '#7a1f3d', trousers: '#4a1024', accent: '#ffc72c', pattern: 'palms', note: 'Maroon with yellow palm trees' },
+  ban: { shirt: '#2ea55a', trousers: '#0b4d2e', accent: '#e4002b', pattern: 'sash', note: 'Light green with dark green and red' },
+  afg: { shirt: '#1f5fd1', trousers: '#10306b', accent: '#d32011', pattern: 'sash', note: 'Blue with red' },
+};
+const kitOf = (id: string): Kit => KITS[id] ?? { shirt: TEAMS[id].colours.primary, trousers: TEAMS[id].colours.secondary, accent: TEAMS[id].colours.secondary, pattern: 'plain', note: '' };
+
+/** You: your name and shirt number go on your opening batter, and your stats are kept. */
+interface Profile { name: string; number: number; matches: number; wins: number; runs: number; fours: number; sixes: number; best: number; titles: number }
+const PROFILE_KEY = 'captains-call-profile-v1';
+function loadProfile(): Profile {
+  try { const r = localStorage.getItem(PROFILE_KEY); if (r) return { ...defaultProfile(), ...(JSON.parse(r) as Profile) }; } catch { /* ignore */ }
+  return defaultProfile();
+}
+function defaultProfile(): Profile { return { name: '', number: 7, matches: 0, wins: 0, runs: 0, fours: 0, sixes: 0, best: 0, titles: 0 }; }
+function saveProfile(p: Profile) { try { localStorage.setItem(PROFILE_KEY, JSON.stringify(p)); } catch { /* ignore */ } }
+let PROFILE: Profile = defaultProfile(); // read by the game when it builds your XI
 const STRENGTH: Record<string, number> = { india: 1.0, aus: 1.0, eng: 0.98, sa: 0.98, pak: 0.99, nz: 0.97, sl: 0.94, wi: 0.95, afg: 0.95, ban: 0.92 };
 type Diff = 'easy' | 'normal' | 'pro';
 const DIFF: Record<Diff, { scale: number; slow: number; assist: Diff }> = {
@@ -31,7 +59,10 @@ const DIFF: Record<Diff, { scale: number; slow: number; assist: Diff }> = {
   normal: { scale: 1.15, slow: 1.05, assist: 'normal' },
   pro: { scale: 0.92, slow: 1, assist: 'pro' },
 };
-const WKTS = 3; // wickets each side: quick, arcade matches
+/** Wickets each side: 5 in a 5-over game, 10 in a 10-over game. */
+const wicketsFor = (overs: number) => (overs >= 10 ? 10 : 5);
+/** Real rule: a bowler bowls at most a fifth of the overs. */
+const maxOversEach = (overs: number) => Math.max(1, Math.ceil(overs / 5));
 
 interface Result { a: string; b: string; winner: string; score: string }
 interface Tour {
@@ -50,10 +81,11 @@ function saveTour(t: Tour | null) { try { if (t) localStorage.setItem(TOUR_KEY, 
 /** The opponent bats first: a quick simulation with the real engine gives your target. */
 function firstInnings(batting: string, bowling: string, overs: number): { runs: number; wkts: number; score: string } {
   const bat = squadFor(TEAMS[batting], 57);
-  const bowlers = TEAMS[bowling].bowlers.map((b) => ({ ...b, oversLeft: 9 }));
+  const bowlers = TEAMS[bowling].bowlers.map((b) => ({ ...b, oversLeft: maxOversEach(overs) }));
+  const WKTS = wicketsFor(overs);
   let st = createMatch({ seed: Math.floor(Math.random() * 1e9), target: null, ballsLeft: overs * 6, wicketsInHand: WKTS, startOver: 1, totalOvers: overs, bowlers, batters: bat.map((b) => ({ id: b.id, name: b.name, role: b.role })) });
   const map = Object.fromEntries(bat.map((b) => [b.id, { ...b, skill: b.skill * STRENGTH[batting] }]));
-  for (let i = 0; i < 200 && st.status === 'live'; i++) {
+  for (let i = 0; i < 400 && st.status === 'live'; i++) {
     const r = simulateBall(st, map);
     st = r.state.pendingReview ? confirmLbw(r.state) : r.state;
   }
@@ -90,14 +122,26 @@ function nextOpponent(t: Tour): string | null {
   return null;
 }
 
-function Jersey({ id, size = 56 }: { id: string; size?: number }) {
-  const c = TEAMS[id].colours;
+function Jersey({ id, size = 56, number }: { id: string; size?: number; number?: number }) {
+  const k = kitOf(id);
+  const clip = `j-${id}-${size}`;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden>
-      <path d="M20 6 L32 12 L44 6 L60 16 L54 28 L48 25 L48 58 L16 58 L16 25 L10 28 L4 16 Z" fill={c.primary} stroke="#fff" strokeWidth="2.5" strokeLinejoin="round" />
-      <path d="M26 8 Q32 16 38 8" fill="none" stroke={c.secondary} strokeWidth="3" />
-      <rect x="16" y="50" width="32" height="5" fill={c.secondary} />
-      <text x="32" y="42" textAnchor="middle" fontSize="13" fontWeight="900" fontFamily="Arial Black, Arial" fill="#fff" stroke="rgba(0,0,0,0.35)" strokeWidth="0.6">{TEAMS[id].short}</text>
+      <defs><clipPath id={clip}><path d="M20 6 L32 12 L44 6 L60 16 L54 28 L48 25 L48 58 L16 58 L16 25 L10 28 L4 16 Z" /></clipPath></defs>
+      <g clipPath={`url(#${clip})`}>
+        <rect width="64" height="64" fill={k.shirt} />
+        {k.pattern === 'stripes' && [22, 28, 34, 40].map((x) => <rect key={x} x={x} y="0" width="2.5" height="64" fill="rgba(0,0,0,0.18)" />)}
+        {k.pattern === 'stripes' && <><rect x="0" y="0" width="17" height="64" fill={k.accent} opacity="0.9" /><rect x="47" y="0" width="17" height="64" fill={k.accent} opacity="0.9" /></>}
+        {k.pattern === 'slashes' && [0, 12, 24, 36].map((o) => <path key={o} d={`M${o - 10} 64 L${o + 14} 10 L${o + 20} 10 L${o - 4} 64 Z`} fill={k.accent} opacity="0.75" />)}
+        {k.pattern === 'front' && <rect x="18" y="12" width="28" height="30" fill={k.accent} />}
+        {k.pattern === 'sash' && <path d="M4 24 L60 4 L60 14 L4 34 Z" fill={k.accent} opacity="0.9" />}
+        {k.pattern === 'palms' && [18, 44].map((x) => <g key={x} fill={k.accent}><rect x={x - 1} y="28" width="2" height="22" /><path d={`M${x} 28 q-10 -2 -12 6 q8 -6 12 -6 q-6 -8 -12 -6 q8 0 12 6 q4 -8 12 -6 q-8 0 -12 6 q10 -2 12 6 q-6 -8 -12 -6`} /></g>)}
+        {k.pattern === 'fern' && <path d="M32 54 C30 40 26 30 20 22 M32 54 C34 40 38 30 44 22" stroke={k.accent} strokeWidth="2.5" fill="none" />}
+        <rect x="16" y="50" width="32" height="8" fill={k.trousers} opacity="0.8" />
+      </g>
+      <path d="M20 6 L32 12 L44 6 L60 16 L54 28 L48 25 L48 58 L16 58 L16 25 L10 28 L4 16 Z" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M26 8 Q32 16 38 8" fill="none" stroke={k.accent} strokeWidth="3" />
+      <text x="32" y="42" textAnchor="middle" fontSize={number ? 18 : 13} fontWeight="900" fontFamily="Arial Black, Arial" fill="#fff" stroke="rgba(0,0,0,0.45)" strokeWidth="0.8">{number ?? TEAMS[id].short}</text>
     </svg>
   );
 }
@@ -116,12 +160,18 @@ type Screen =
 export default function Arcade() {
   const [screen, setScreen] = useState<Screen>({ name: 'title' });
   const [tour, setTour] = useState<Tour | null>(null);
-  const [pick, setPick] = useState<{ mine: string; opp: string; diff: Diff; overs: number }>({ mine: 'india', opp: 'aus', diff: 'easy', overs: 2 });
-  useEffect(() => { setTour(loadTour()); }, []);
+  const [pick, setPick] = useState<{ mine: string; opp: string; diff: Diff; overs: number }>({ mine: 'india', opp: 'aus', diff: 'easy', overs: 5 });
+  const [profile, setProfile] = useState<Profile>(defaultProfile());
+  const [lastMe, setLastMe] = useState<EndResult['me'] | null>(null);
+  useEffect(() => {
+    const t = loadTour(); if (t && t.overs !== 5 && t.overs !== 10) t.overs = 5; setTour(t);
+    const p = loadProfile(); PROFILE = p; setProfile(p);
+  }, []);
+  const updateProfile = (p: Profile) => { PROFILE = p; setProfile(p); saveProfile(p); };
   const updateTour = (t: Tour | null) => { setTour(t); saveTour(t); };
 
   const levelFor = (mine: string, opp: string, diff: Diff, overs: number, target: number, title: string): Level => ({
-    n: 3, team: opp, mine, title, target, balls: overs * 6, wickets: WKTS, pace: STRENGTH[opp], blurb: '', ...DIFF[diff],
+    n: 3, team: opp, mine, title, target, balls: overs * 6, wickets: wicketsFor(overs), pace: STRENGTH[opp], blurb: '', ...DIFF[diff],
   });
 
   /** Set up your next tournament match: the opponent bats first. */
@@ -171,6 +221,9 @@ export default function Arcade() {
   if (screen.name === 'game') {
     return <Game key={`${screen.level.team}-${screen.level.target}-${Date.now()}`} level={screen.level} onQuit={() => setScreen(screen.quick ? { name: 'title' } : { name: 'hub' })} onEnd={(r) => {
       if (!screen.quick) finishCupMatch(r.won, `${r.runs}/${r.wkts} chasing ${screen.level.target}`);
+      const champ = !screen.quick && r.won && tour?.stage === 'final';
+      updateProfile({ ...PROFILE, matches: PROFILE.matches + 1, wins: PROFILE.wins + (r.won ? 1 : 0), runs: PROFILE.runs + r.runs, fours: PROFILE.fours + r.fours, sixes: PROFILE.sixes + r.sixes, best: Math.max(PROFILE.best, r.me.runs), titles: PROFILE.titles + (champ ? 1 : 0) });
+      setLastMe(r.me);
       setScreen({ name: 'result', level: screen.level, quick: screen.quick, won: r.won, runs: r.runs, wkts: r.wkts, balls: r.balls, line: r.line });
     }} />;
   }
@@ -187,6 +240,12 @@ export default function Arcade() {
           <button className={`ar-btn ${tour && tour.stage !== 'champion' && tour.stage !== 'out' ? '' : 'big'}`} onClick={() => { startAudio(); setScreen({ name: 'pick', mode: 'cup' }); }}>NEW WORLD CUP <small>Enter</small></button>
           <button className="ar-btn" onClick={() => { startAudio(); setScreen({ name: 'pick', mode: 'quick' }); }}>QUICK MATCH</button>
           <button className="ar-btn" onClick={() => setScreen({ name: 'howto' })}>HOW TO PLAY</button>
+          {profile.matches > 0 && (
+            <div className="ar-career">
+              <Jersey id={pick.mine} size={44} number={profile.number} />
+              <div><b>{profile.name || 'Your career'}</b><span>{profile.matches} played · {profile.wins} won · {profile.runs} runs · {profile.sixes} sixes · best {profile.best}{profile.titles ? ` · 🏆 ×${profile.titles}` : ''}</span></div>
+            </div>
+          )}
           <div className="ar-keys"><kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> move &amp; aim <kbd>↑</kbd> power <kbd>↓</kbd> block</div>
         </div>
       )}
@@ -195,7 +254,7 @@ export default function Arcade() {
         <div className="ar-center">
           <div className="ar-panel">
             <h2>How to play</h2>
-            <p>Pick your country. In each match the other team bats first, then you chase their score. {WKTS} wickets each.</p>
+            <p>Pick your country and a 5-over or 10-over match. In each match the other team bats first, then you chase their score (5 wickets in a 5-over game, 10 in a 10-over game).</p>
             <p><b>World Cup:</b> 3 group matches, the top two go to the semi-final, then the final.</p>
             <ul>
               <li><kbd>Space</kbd> <b>Hit</b> the ball. Press as the ball reaches the bat. The yellow spot shows where it will bounce.</li>
@@ -221,15 +280,25 @@ export default function Arcade() {
               </button>
             ))}
           </div>
+          <p className="ar-kit"><span className="sw" style={{ background: kitOf(pick.mine).shirt }} /><span className="sw" style={{ background: kitOf(pick.mine).accent }} /><span className="sw" style={{ background: kitOf(pick.mine).trousers }} />{TEAMS[pick.mine].nation} kit: {kitOf(pick.mine).note}</p>
+          <div className="ar-me">
+            <Jersey id={pick.mine} size={64} number={profile.number} />
+            <label>Your name (on your shirt, opening the batting)
+              <input maxLength={12} value={profile.name} placeholder="e.g. SATVIK" onChange={(e) => updateProfile({ ...profile, name: e.target.value.replace(/[^\p{L} .'-]/gu, '') })} onKeyDown={(e) => e.stopPropagation()} />
+            </label>
+            <label>Shirt number
+              <input type="number" min={0} max={99} value={profile.number} onChange={(e) => updateProfile({ ...profile, number: Math.max(0, Math.min(99, Number(e.target.value) || 0)) })} onKeyDown={(e) => e.stopPropagation()} />
+            </label>
+          </div>
           {screen.mode === 'quick' && (
             <>
               <h3 className="ar-sub">Opponent</h3>
-              <div className="ar-chips">{NATIONS.filter((n) => n !== pick.mine).map((id) => <button key={id} className={`ar-chip ${pick.opp === id ? 'on' : ''}`} style={{ ['--tc' as string]: TEAMS[id].colours.primary }} onClick={() => setPick({ ...pick, opp: id })}>{TEAMS[id].short}</button>)}</div>
+              <div className="ar-chips">{NATIONS.filter((n) => n !== pick.mine).map((id) => <button key={id} className={`ar-chip ${pick.opp === id ? 'on' : ''}`} style={{ ['--tc' as string]: kitOf(id).shirt }} onClick={() => setPick({ ...pick, opp: id })}>{TEAMS[id].short}</button>)}</div>
             </>
           )}
           <div className="ar-opts">
             <span>Difficulty</span>{(['easy', 'normal', 'pro'] as Diff[]).map((d) => <button key={d} className={`ar-chip ${pick.diff === d ? 'on' : ''}`} onClick={() => setPick({ ...pick, diff: d })}>{d.toUpperCase()}</button>)}
-            <span style={{ marginLeft: 18 }}>Overs</span>{[1, 2, 3].map((o) => <button key={o} className={`ar-chip ${pick.overs === o ? 'on' : ''}`} onClick={() => setPick({ ...pick, overs: o })}>{o}</button>)}
+            <span style={{ marginLeft: 18 }}>Overs</span>{[5, 10].map((o) => <button key={o} className={`ar-chip ${pick.overs === o ? 'on' : ''}`} onClick={() => setPick({ ...pick, overs: o })}>{o} OVERS</button>)}
           </div>
           <div className="row" style={{ display: 'flex', gap: 12 }}>
             <button className="ar-btn" onClick={() => setScreen({ name: 'title' })}>BACK</button>
@@ -243,12 +312,12 @@ export default function Arcade() {
 
       {screen.name === 'hub' && tour && (
         <div className="ar-center">
-          <div className="ar-hubhead"><Jersey id={tour.mine} size={64} /><div><h2 className="ar-h" style={{ margin: 0 }}>{TEAMS[tour.mine].nation}</h2><span className="ar-small">World Cup · {tour.overs} over{tour.overs > 1 ? 's' : ''} · {tour.diff}</span></div></div>
+          <div className="ar-hubhead"><Jersey id={tour.mine} size={64} /><div><h2 className="ar-h" style={{ margin: 0 }}>{TEAMS[tour.mine].nation}</h2><span className="ar-small">World Cup · {tour.overs} overs · {tour.diff}</span></div></div>
           <div className="ar-hub">
             <div className="ar-panel">
               <h2>Group table</h2>
               <table className="ar-table"><thead><tr><th>Team</th><th>P</th><th>W</th><th>L</th><th>Pts</th></tr></thead>
-                <tbody>{table(tour).map((r, i) => <tr key={r.id} className={r.id === tour.mine ? 'me' : ''}><td><span className="dot" style={{ background: TEAMS[r.id].colours.primary }} />{i + 1}. {TEAMS[r.id].nation}</td><td>{r.p}</td><td>{r.w}</td><td>{r.l}</td><td><b>{r.pts}</b></td></tr>)}</tbody>
+                <tbody>{table(tour).map((r, i) => <tr key={r.id} className={r.id === tour.mine ? 'me' : ''}><td><span className="dot" style={{ background: kitOf(r.id).shirt }} />{i + 1}. {TEAMS[r.id].nation}</td><td>{r.p}</td><td>{r.w}</td><td>{r.l}</td><td><b>{r.pts}</b></td></tr>)}</tbody>
               </table>
               <p className="ar-small">Top two go through to the semi-finals.</p>
             </div>
@@ -284,7 +353,7 @@ export default function Arcade() {
             <div className="ar-vs"><Jersey id={screen.level.mine!} size={72} /><b>v</b><Jersey id={screen.level.team} size={72} /></div>
             <p className="big">{TEAMS[screen.level.team].nation} batted first: {screen.oppScore}</p>
             <h1 className="win" style={{ fontSize: 44 }}>Chase {screen.level.target}</h1>
-            <p>{screen.level.target} runs from {screen.level.balls} balls, {WKTS} wickets. Their AI captain {TEAMS[screen.level.team].coach.name} is bowling.</p>
+            <p>{screen.level.target} runs from {screen.level.balls} balls ({screen.level.balls / 6} overs), {screen.level.wickets} wickets. Their AI captain {TEAMS[screen.level.team].coach.name} is bowling.</p>
             <button className="ar-btn big" onClick={() => { startAudio(); setScreen({ name: 'game', level: screen.level, quick: screen.quick }); }}>START CHASE <small>Enter</small></button>
           </div>
         </div>
@@ -296,6 +365,7 @@ export default function Arcade() {
             <h1 className={screen.won ? 'win' : 'lose'}>{screen.won ? `${TEAMS[screen.level.mine!].short} WIN!` : `${TEAMS[screen.level.team].short} WIN`}</h1>
             <p className="big">{screen.runs}/{screen.wkts} from {screen.balls} balls (target {screen.level.target})</p>
             <p>{screen.line}</p>
+            {lastMe && profile.name && <p className="ar-myinn"><Jersey id={screen.level.mine!} size={36} number={profile.number} /> <b>{profile.name}</b> {lastMe.runs}{lastMe.out ? '' : '*'} ({lastMe.balls}) · {lastMe.fours}×4 · {lastMe.sixes}×6</p>}
             {!screen.quick && tour && <p className="ar-small">{tour.stage === 'champion' ? 'You are World Champions!' : tour.stage === 'out' ? 'Your World Cup is over.' : tour.stage === 'group' ? `Group match ${tour.round} of 3 done.` : tour.stage === 'semi' ? 'Through to the semi-final!' : 'Into the FINAL!'}</p>}
             <div className="row">
               <button className="ar-btn big" onClick={() => setScreen(screen.quick ? { name: 'title' } : { name: 'hub' })}>{screen.quick ? 'MENU' : 'CONTINUE'} <small>Enter</small></button>
@@ -309,6 +379,8 @@ export default function Arcade() {
 }
 
 // ---------------------------------------------------------------- game
+
+interface EndResult { won: boolean; runs: number; wkts: number; balls: number; stars: number; line: string; fours: number; sixes: number; me: { runs: number; balls: number; fours: number; sixes: number; out: boolean } }
 
 type Phase = 'plan' | 'runup' | 'flight' | 'shot' | 'field' | 'between' | 'done';
 
@@ -352,7 +424,7 @@ function lineOf(d: DeliveryId): number {
   }
 }
 
-function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEnd: (r: { won: boolean; runs: number; wkts: number; balls: number; stars: number; line: string }) => void }) {
+function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEnd: (r: EndResult) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const team = TEAMS[level.team];
   const us = TEAMS[level.mine ?? (level.team === 'surfers' ? 'gulls' : 'surfers')];
@@ -383,6 +455,10 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     paused: false,
     ended: false,
     myLog: [] as BallRecord[],
+    me: { runs: 0, balls: 0, fours: 0, sixes: 0, out: false },
+    fours: 0,
+    sixes: 0,
+    milestones: new Set<number>(),
   });
 
   const flash = useCallback((text: string, tone: string) => setToast({ text, tone, id: Math.random() }), []);
@@ -390,7 +466,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   // ---- set up the match
   useEffect(() => {
     const xi = squadFor(us, 31);
-    const bowlers = team.bowlers.map((b) => ({ ...b, kmh: Math.round(b.kmh * level.pace), oversLeft: 9 }));
+    if (PROFILE.name) xi[0] = { ...xi[0], name: PROFILE.name };
+    const bowlers = team.bowlers.map((b) => ({ ...b, kmh: Math.round(b.kmh * level.pace), oversLeft: Math.max(1, Math.ceil(level.balls / 30)) }));
     const st = createMatch({ seed: Math.floor(Math.random() * 1e9), target: level.target, ballsLeft: level.balls, wicketsInHand: level.wickets, startOver: 1, totalOvers: Math.ceil(level.balls / 6), bowlers, batters: xi.map((b) => ({ id: b.id, name: b.name, role: b.role })) });
     const g = G.current;
     (window as unknown as { __arcade?: unknown }).__arcade = g; // read-only hook for automated play-tests
@@ -506,14 +583,29 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     if (g.ended) return;
     const b = g.ball!;
     const r = b.record!.result;
+    const youId = `${us.id}-bat0`;
+    const wasYou = g.st?.strikerId === youId;
+    const shortName = (g.names[g.st?.strikerId ?? ''] ?? '').split(' ').slice(-1)[0].toUpperCase();
+    if (r.runsOffBat === 4) g.fours++;
+    if (r.runsOffBat === 6) g.sixes++;
+    if (wasYou) {
+      if (r.extraType !== 'wide') g.me.balls++;
+      g.me.runs += r.runsOffBat;
+      if (r.runsOffBat === 4) g.me.fours++;
+      if (r.runsOffBat === 6) g.me.sixes++;
+      if (r.wicket || r.lbw?.onFieldOut) g.me.out = true;
+    }
     g.st = b.next!;
     g.fieldAnim = null;
     const st = g.st;
     if (r.wicket || r.lbw?.onFieldOut) { flash(r.wicket === 'caught' ? 'CAUGHT!' : r.wicket === 'bowled' ? 'BOWLED!' : 'OUT!', 'red'); roar(0.8); g.shake = performance.now() + 400; }
-    else if (r.runsOffBat === 6) { flash('SIX!', 'six'); roar(1); burst(g, '#ffd23f'); }
-    else if (r.runsOffBat === 4) { flash('FOUR!', 'four'); roar(0.7); burst(g, '#2bd4ff'); }
+    else if (r.runsOffBat === 6) { flash(shortName ? `SIX! ${shortName}` : 'SIX!', 'six'); roar(1); burst(g, kitOf(us.id).accent); burst(g, '#ffd23f'); }
+    else if (r.runsOffBat === 4) { flash(shortName ? `FOUR! ${shortName}` : 'FOUR!', 'four'); roar(0.7); burst(g, kitOf(us.id).shirt); }
     else if (r.extraType === 'wide') flash('WIDE +1', 'white');
     else if (r.extraType === 'no-ball') flash('NO BALL · FREE HIT', 'white');
+    // team milestones: 25, 50, 75, 100...
+    for (const m of [25, 50, 75, 100, 125, 150]) if (st.runs >= m && !g.milestones.has(m)) { g.milestones.add(m); if (!(r.runsOffBat >= 4)) flash(`${m} UP for ${us.short}!`, 'four'); setComment(`${m} up for ${us.nation}. The crowd is on its feet!`); }
+    if (wasYou && PROFILE.name && g.me.runs >= 25 && g.me.runs - r.runsOffBat < 25) { flash(`${PROFILE.name.toUpperCase()} 25*`, 'six'); burst(g, '#ffd23f'); }
     g.kind = g.kind === 'defend' ? 'ground' : g.kind; // block resets after each ball; power stays until you turn it off
     syncHud();
     if (st.status !== 'live') {
@@ -525,7 +617,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       const stars = !won ? 0 : st.wicketsInHand >= level.wickets - 0 && st.ballsLeft >= 2 ? 3 : st.wicketsInHand >= 2 || st.ballsLeft >= 3 ? 2 : 1;
       const line = won ? `You chased ${level.target} with ${st.ballsLeft} ball${st.ballsLeft === 1 ? '' : 's'} to spare.` : st.wicketsInHand <= 0 ? `All out. You needed ${level.target - st.runs} more.` : `Out of balls. You needed ${level.target - st.runs} more.`;
       if (won) { roar(1); burst(g, '#ffd23f'); burst(g, '#ff6b6b'); }
-      setTimeout(() => onEnd({ won, runs: st.runs, wkts: wk, balls, stars, line }), 1700);
+      setTimeout(() => onEnd({ won, runs: st.runs, wkts: wk, balls, stars, line, fours: g.fours, sixes: g.sixes, me: { ...g.me } }), 1700);
       return;
     }
     g.phase = 'between';
@@ -705,10 +797,10 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     for (const fg of figs) {
       const p = P(fg.x, fg.dz);
       if (fg.kind === 'ump') person(ctx, p.x, p.y, p.s, '#f2f2f2', false, '#222');
-      else person(ctx, p.x, p.y, p.s, team.colours.primary, false, team.colours.secondary);
+      else person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, false, kitOf(team.id).trousers);
     }
     const bp = P(0.45, bowlerDz, 0);
-    bowlerFig(ctx, bp.x, bp.y - bob * bp.s, bp.s, team.colours.primary, team.colours.secondary, arm);
+    bowlerFig(ctx, bp.x, bp.y - bob * bp.s, bp.s, kitOf(team.id).shirt, kitOf(team.id).trousers, arm);
     // bounce spot (yellow) while the bowler runs in and the ball is in the air
     if (b && (g.phase === 'runup' || g.phase === 'flight')) {
       const sp = P(b.line, C + b.len);
@@ -750,7 +842,9 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     // batter (back view), shuffles with ← →
     const bat = P(-0.5 + g.shift, C + 0.2);
     const swingT = g.swingAt ? (now - g.swingAt) / 260 : -1;
-    batterFig(ctx, bat.x, bat.y, bat.s, us.colours.primary, us.colours.secondary, swingT, g.swingDir, g.kind);
+    const st0 = g.st;
+    const isYou = !!st0 && st0.strikerId === `${us.id}-bat0` && !!PROFILE.name;
+    batterFig(ctx, bat.x, bat.y, bat.s, kitOf(us.id), swingT, g.swingDir, g.kind, isYou ? PROFILE.number : Number(String(st0?.strikerId ?? '').replace(/\D/g, '')) + 1 || 7, isYou ? PROFILE.name : (g.names[st0?.strikerId ?? ''] ?? '').split(' ').slice(-1)[0]);
     if (ballPos) {
       ctx.fillStyle = '#f2f53a'; ctx.strokeStyle = '#7a7a10'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(ballPos.x, ballPos.y, Math.max(3, 0.05 * ballPos.s), 0, 7); ctx.fill(); ctx.stroke();
@@ -858,7 +952,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       if (d < RB * 0.45 && fa.runs < 4) { const k = Math.min(1, u * 1.25) * 0.92; x += (ball.x - x) * k; z += (ball.z - z) * k; }
       const p = proj(x, z); if (!p) continue;
       const catching = fa.caught && d < 6 && u > 0.8;
-      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, team.colours.primary, catching, team.colours.secondary) });
+      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, catching, kitOf(team.id).trousers) });
     }
     // batters running
     const legs = fa.runs > 0 && fa.runs < 4 ? fa.runs : 0;
@@ -867,7 +961,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     const run = legs ? (leg % 2 === 0 ? frac : 1 - frac) * 19 : 0;
     for (const [x, z] of [[-0.6, run], [0.6, 19 - run]] as [number, number][]) {
       const p = proj(x, z); if (!p) continue;
-      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, us.colours.primary, false, us.colours.secondary) });
+      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(us.id).shirt, false, kitOf(us.id).trousers) });
     }
     // stumps at both ends
     for (const z of [-1.2, 20.1]) { const p = proj(0, z); if (p) sprites.push({ rz: p.rz, draw: () => stumps(ctx, p, false, 0) }); }
@@ -904,7 +998,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       <canvas ref={canvasRef} className="ar-canvas" />
       <div className="ar-hud">
         <div className="ar-score">
-          <div className="team" style={{ background: us.colours.primary }}>{us.short}</div>
+          <div className="team" style={{ background: kitOf(us.id).shirt, color: kitOf(us.id).shirt === '#f2c230' ? '#0b3d2a' : '#fff' }}>{us.short}</div>
           <div className="runs">{hud.runs}<small>/{hud.wkts}</small></div>
           <div className="need"><b>{hud.need}</b> needed from <b>{hud.left}</b> ball{hud.left === 1 ? '' : 's'}</div>
           <div className="lives">{Array.from({ length: level.wickets }, (_, i) => <i key={i} className={i < level.wickets - hud.wkts ? 'on' : ''} />)}</div>
@@ -912,7 +1006,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
         <div className="ar-level-tag">{level.title ?? `Level ${level.n}`} · v {team.nation}</div>
         {ai && (
           <div className="ar-ai">
-            <div className="who"><span className="face" style={{ background: team.colours.primary }}>{team.coach.name.replace(/[^A-Z]/g, '').slice(0, 2)}</span><b>AI captain · {team.coach.name}</b><em className={ai.source}>{ai.source === 'ai' ? 'Claude' : 'offline rules'}</em></div>
+            <div className="who"><span className="face" style={{ background: kitOf(team.id).shirt }}>{team.coach.name.replace(/[^A-Z]/g, '').slice(0, 2)}</span><b>AI captain · {team.coach.name}</b><em className={ai.source}>{ai.source === 'ai' ? 'Claude' : 'offline rules'}</em></div>
             <p>{ai.text}</p>
           </div>
         )}
@@ -1021,20 +1115,33 @@ function bowlerFig(ctx: CanvasRenderingContext2D, x: number, y: number, s: numbe
   ctx.fillStyle = '#8d5524'; ctx.beginPath(); ctx.arc(x, y - 1.85 * s, 0.19 * s, 0, 7); ctx.fill();
   ctx.fillStyle = shirt; ctx.beginPath(); ctx.arc(x, y - 1.92 * s, 0.19 * s, Math.PI, 0); ctx.fill();
 }
-function batterFig(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, shirt: string, trousers: string, swingT: number, dir: Dir, kind: Kind) {
+function batterFig(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, kit: Kit, swingT: number, dir: Dir, kind: Kind, number: number, name: string) {
   ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(x, y, 0.45 * s, 0.13 * s, 0, 0, 7); ctx.fill();
   // legs with pads
   ctx.fillStyle = '#f4f4f4'; ctx.fillRect(x - 0.24 * s, y - 0.55 * s, 0.18 * s, 0.55 * s); ctx.fillRect(x + 0.06 * s, y - 0.55 * s, 0.18 * s, 0.55 * s);
-  ctx.fillStyle = trousers; ctx.fillRect(x - 0.24 * s, y - 0.95 * s, 0.48 * s, 0.42 * s);
-  ctx.fillStyle = shirt; roundRect(ctx, x - 0.3 * s, y - 1.62 * s, 0.6 * s, 0.72 * s, 0.14 * s);
-  // number on the back
-  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.font = `900 ${Math.round(0.28 * s)}px Arial`; ctx.textAlign = 'center'; ctx.fillText('7', x, y - 1.18 * s);
+  ctx.fillStyle = kit.trousers; ctx.fillRect(x - 0.24 * s, y - 0.95 * s, 0.48 * s, 0.42 * s);
+  // shirt in the team's real kit
+  const sx = x - 0.3 * s, sy = y - 1.62 * s, sw = 0.6 * s, sh = 0.72 * s;
+  ctx.fillStyle = kit.shirt; roundRect(ctx, sx, sy, sw, sh, 0.14 * s);
+  ctx.save(); ctx.beginPath(); ctx.rect(sx, sy, sw, sh); ctx.clip();
+  if (kit.pattern === 'stripes') { ctx.fillStyle = 'rgba(0,0,0,0.16)'; for (let i = 1; i < 6; i++) ctx.fillRect(sx + (i * sw) / 6, sy, sw * 0.04, sh); ctx.fillStyle = kit.accent; ctx.fillRect(sx, sy, sw * 0.14, sh); ctx.fillRect(sx + sw * 0.86, sy, sw * 0.14, sh); }
+  if (kit.pattern === 'slashes') { ctx.fillStyle = kit.accent; for (let i = -1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(sx + i * sw * 0.3, sy + sh); ctx.lineTo(sx + i * sw * 0.3 + sw * 0.25, sy); ctx.lineTo(sx + i * sw * 0.3 + sw * 0.36, sy); ctx.lineTo(sx + i * sw * 0.3 + sw * 0.11, sy + sh); ctx.fill(); } }
+  if (kit.pattern === 'front' || kit.pattern === 'sash') { ctx.fillStyle = kit.accent; ctx.beginPath(); ctx.moveTo(sx, sy + sh * 0.55); ctx.lineTo(sx + sw, sy + sh * 0.15); ctx.lineTo(sx + sw, sy + sh * 0.3); ctx.lineTo(sx, sy + sh * 0.7); ctx.fill(); }
+  if (kit.pattern === 'palms' || kit.pattern === 'fern') { ctx.strokeStyle = kit.accent; ctx.lineWidth = Math.max(1, 0.03 * s); for (const px of [0.1, 0.9]) { ctx.beginPath(); ctx.moveTo(sx + sw * px, sy + sh); ctx.lineTo(sx + sw * px, sy + sh * 0.5); for (let j = -2; j <= 2; j++) { ctx.moveTo(sx + sw * px, sy + sh * 0.5); ctx.lineTo(sx + sw * px + j * 0.05 * s, sy + sh * 0.35); } ctx.stroke(); } }
+  ctx.restore();
+  // name and number on the back
+  ctx.textAlign = 'center';
+  const ink = kit.shirt === '#f2c230' || kit.shirt === '#7cc95a' ? '#0b2d1a' : 'rgba(255,255,255,0.95)';
+  ctx.fillStyle = ink;
+  if (name) { ctx.font = `900 ${Math.max(7, Math.round(0.1 * s))}px Arial`; ctx.fillText(name.toUpperCase().slice(0, 10), x, y - 1.46 * s); }
+  ctx.font = `900 ${Math.round(0.26 * s)}px Arial`; ctx.lineWidth = Math.max(2, 0.03 * s); ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.strokeText(String(number), x, y - 1.16 * s); ctx.fillText(String(number), x, y - 1.16 * s);
   // helmet
   ctx.fillStyle = '#1b2a4a'; ctx.beginPath(); ctx.arc(x, y - 1.82 * s, 0.21 * s, 0, 7); ctx.fill();
+  ctx.fillStyle = kit.accent; ctx.fillRect(x - 0.21 * s, y - 1.86 * s, 0.42 * s, 0.04 * s);
   // the bat: resting behind the leg, swinging through on a shot
   let ang: number;
   const side = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
-  if (swingT < 0 || swingT > 1.6) ang = 1.95; // bat down by the back foot, toe on the ground
+  if (swingT < 0 || swingT > 1.6) ang = 1.95;
   else if (kind === 'defend') ang = 1.95 - Math.min(1, swingT) * 0.5;
   else { const k = Math.min(1, swingT); ang = 1.95 - k * (kind === 'loft' ? 4.0 : 3.2) - side * k * 0.6; }
   const hx = x + 0.2 * s, hy = y - 1.1 * s, L = 0.9 * s;
@@ -1042,7 +1149,7 @@ function batterFig(ctx: CanvasRenderingContext2D, x: number, y: number, s: numbe
   ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.cos(ang) * L * -0.3, hy - Math.sin(ang) * L * -0.3); ctx.stroke();
   ctx.lineWidth = Math.max(5, 0.2 * s); ctx.strokeStyle = '#e9c983';
   ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.cos(ang) * L, hy + Math.sin(ang) * L); ctx.stroke();
-  ctx.strokeStyle = shirt; ctx.lineWidth = Math.max(2, 0.12 * s);
+  ctx.strokeStyle = kit.shirt; ctx.lineWidth = Math.max(2, 0.12 * s);
   ctx.beginPath(); ctx.moveTo(x - 0.22 * s, y - 1.5 * s); ctx.lineTo(hx, hy); ctx.moveTo(x + 0.22 * s, y - 1.5 * s); ctx.lineTo(hx, hy); ctx.stroke();
 }
 function topFig(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, c: string) {
