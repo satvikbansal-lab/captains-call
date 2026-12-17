@@ -88,3 +88,30 @@
 .ar-pause { position: absolute; top: 12px; right: 12px; width: 48px; height: 48px; border-radius: 50%; border: 3px solid #fff; background: rgba(9, 40, 70, 0.8); color: #fff; font: 900 16px 'Arial Black', sans-serif; cursor: pointer; }
 .ar-over { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 20, 40, 0.5); }
 .ar-over .ar-panel { align-items: center; text-align: center; }
+/* World Cup screens */
+.ar-small { font-size: 13px; color: rgba(255,255,255,0.8); }
+.ar-sub { margin: 4px 0 0; font: 900 16px 'Arial Black', sans-serif; letter-spacing: 0.04em; }
+.ar-teams { display: grid; grid-template-columns: repeat(5, 150px); gap: 12px; }
+@media (max-width: 900px) { .ar-teams { grid-template-columns: repeat(3, 130px); } }
+.ar-team { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border-radius: 16px; border: 3px solid rgba(255,255,255,0.6); background: rgba(9, 58, 94, 0.75); color: #fff; font: 800 15px 'Trebuchet MS', sans-serif; cursor: pointer; transition: transform 0.12s; }
+.ar-team:hover { transform: translateY(-3px); }
+.ar-team.on { border-color: #ffd23f; background: rgba(255, 210, 63, 0.25); box-shadow: 0 0 0 3px rgba(255,210,63,0.35); }
+.ar-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.ar-chip { min-width: 54px; min-height: 38px; padding: 0 12px; border-radius: 12px; border: 2px solid rgba(255,255,255,0.7); background: rgba(9, 58, 94, 0.75); color: #fff; font: 900 14px 'Trebuchet MS', sans-serif; cursor: pointer; border-left: 6px solid var(--tc, rgba(255,255,255,0.7)); }
+.ar-chip.on { background: #ffd23f; color: #3a1d00; border-color: #fff; }
+.ar-opts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; font-weight: 800; text-shadow: 0 1px 4px rgba(0,0,0,0.5); }
+.ar-hubhead { display: flex; align-items: center; gap: 14px; }
+.ar-hub { display: grid; grid-template-columns: minmax(300px, 420px) minmax(320px, 460px); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .ar-hub { grid-template-columns: 1fr; } }
+.ar-hub .ar-panel { max-width: none; }
+.ar-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.ar-table th { text-align: left; font-size: 12px; color: rgba(255,255,255,0.7); padding: 4px 6px; }
+.ar-table td { padding: 7px 6px; border-top: 1px solid rgba(255,255,255,0.15); }
+.ar-table tr.me td { background: rgba(255,210,63,0.18); font-weight: 900; }
+.ar-table .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; border: 1.5px solid #fff; vertical-align: -1px; }
+.ar-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 160px; overflow-y: auto; font-size: 14px; }
+.ar-results li { padding: 4px 8px; border-radius: 8px; background: rgba(255,255,255,0.08); }
+.ar-results li.won { background: rgba(61,220,132,0.25); }
+.ar-results li.lost { background: rgba(255,90,79,0.25); }
+.ar-vs { display: flex; align-items: center; justify-content: center; gap: 14px; font: 900 22px 'Arial Black', sans-serif; }
+.ar-trophy { width: 110px; height: 110px; align-self: center; filter: drop-shadow(0 6px 10px rgba(0,0,0,0.35)); }

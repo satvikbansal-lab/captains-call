@@ -6,6 +6,7 @@ import { DELIVERIES, flightTimeMs, timingWindows } from '@/lib/engine/deliveries
 import { FIELD_POSITIONS } from '@/lib/engine/field';
 import { bowlBall, confirmLbw, createMatch, eligibleBowlers, playHistorySummary, runsNeeded, startOver } from '@/lib/engine/match';
 import { aimFor, recommend, type Dir, type Kind } from '@/lib/engine/controls';
+import { simulateBall } from '@/lib/engine/ai';
 import type { BallRecord, DeliveryId, Field, MatchState, ShotInput } from '@/lib/engine/types';
 import type { CoachPlan, CoachRequest } from '@/lib/ai/fallbackCoach';
 import { fetchCoachPlan } from '@/lib/client/api';
@@ -17,73 +18,185 @@ import { batCrack, roar, startAudio, stumpsHit } from '@/lib/client/audio';
 // how you have been batting. Runs, wickets and the rules come from the tested
 // engine in lib/engine; this file draws it and handles your keys.
 
-// ---------------------------------------------------------------- levels
+// ---------------------------------------------------------------- World Cup
 
-interface Level { n: number; team: string; target: number; balls: number; wickets: number; pace: number; scale: number; slow: number; assist: 'easy' | 'normal' | 'pro'; blurb: string }
-const LEVELS: Level[] = [
-  { n: 1, team: 'gulls', target: 18, balls: 12, wickets: 3, pace: 0.86, scale: 1.55, slow: 1.25, assist: 'easy', blurb: 'Warm-up on the sand. Friendly bowlers, slow balls.' },
-  { n: 2, team: 'surfers', target: 24, balls: 12, wickets: 3, pace: 0.92, scale: 1.35, slow: 1.12, assist: 'easy', blurb: 'They bang it in short. Watch for the yorker.' },
-  { n: 3, team: 'crabs', target: 30, balls: 18, wickets: 3, pace: 0.96, scale: 1.28, slow: 1.05, assist: 'normal', blurb: 'Tricky variations and spin. Never the same ball twice.' },
-  { n: 4, team: 'sharks', target: 36, balls: 18, wickets: 3, pace: 1.0, scale: 1.15, slow: 1, assist: 'normal', blurb: 'The AI captain studies your shots and takes them away.' },
-  { n: 5, team: 'sharks', target: 17, balls: 6, wickets: 2, pace: 1.06, scale: 0.95, slow: 1, assist: 'normal', blurb: 'SUPER OVER. Six balls, two wickets, 17 to win.' },
-];
-const SAVE = 'captains-call-arcade-v1';
-interface Progress { stars: number[]; best: number[] }
-function loadProgress(): Progress {
-  try { const r = localStorage.getItem(SAVE); if (r) return JSON.parse(r) as Progress; } catch { /* ignore */ }
-  return { stars: [0, 0, 0, 0, 0], best: [0, 0, 0, 0, 0] };
+/** One match to play: you chase `target` with your team (`mine`) against `team`. */
+interface Level { n: number; team: string; mine?: string; title?: string; target: number; balls: number; wickets: number; pace: number; scale: number; slow: number; assist: 'easy' | 'normal' | 'pro'; blurb: string }
+
+const NATIONS = ['india', 'aus', 'eng', 'sa', 'nz', 'pak', 'sl', 'wi', 'ban', 'afg'];
+const STRENGTH: Record<string, number> = { india: 1.0, aus: 1.0, eng: 0.98, sa: 0.98, pak: 0.99, nz: 0.97, sl: 0.94, wi: 0.95, afg: 0.95, ban: 0.92 };
+type Diff = 'easy' | 'normal' | 'pro';
+const DIFF: Record<Diff, { scale: number; slow: number; assist: Diff }> = {
+  easy: { scale: 1.5, slow: 1.2, assist: 'easy' },
+  normal: { scale: 1.15, slow: 1.05, assist: 'normal' },
+  pro: { scale: 0.92, slow: 1, assist: 'pro' },
+};
+const WKTS = 3; // wickets each side: quick, arcade matches
+
+interface Result { a: string; b: string; winner: string; score: string }
+interface Tour {
+  mine: string; diff: Diff; overs: number;
+  group: string[];          // your group of four (you first)
+  results: Result[];        // every finished game, yours and the others
+  round: number;            // 0..2 group games, 3 semi, 4 final
+  stage: 'group' | 'semi' | 'final' | 'champion' | 'out';
+  knockout: { semi?: string; final?: string };
+  next?: { opp: string; target: number; oppScore: string };
 }
-function saveProgress(p: Progress) { try { localStorage.setItem(SAVE, JSON.stringify(p)); } catch { /* ignore */ } }
+const TOUR_KEY = 'captains-call-worldcup-v1';
+function loadTour(): Tour | null { try { const r = localStorage.getItem(TOUR_KEY); return r ? (JSON.parse(r) as Tour) : null; } catch { return null; } }
+function saveTour(t: Tour | null) { try { if (t) localStorage.setItem(TOUR_KEY, JSON.stringify(t)); else localStorage.removeItem(TOUR_KEY); } catch { /* ignore */ } }
+
+/** The opponent bats first: a quick simulation with the real engine gives your target. */
+function firstInnings(batting: string, bowling: string, overs: number): { runs: number; wkts: number; score: string } {
+  const bat = squadFor(TEAMS[batting], 57);
+  const bowlers = TEAMS[bowling].bowlers.map((b) => ({ ...b, oversLeft: 9 }));
+  let st = createMatch({ seed: Math.floor(Math.random() * 1e9), target: null, ballsLeft: overs * 6, wicketsInHand: WKTS, startOver: 1, totalOvers: overs, bowlers, batters: bat.map((b) => ({ id: b.id, name: b.name, role: b.role })) });
+  const map = Object.fromEntries(bat.map((b) => [b.id, { ...b, skill: b.skill * STRENGTH[batting] }]));
+  for (let i = 0; i < 200 && st.status === 'live'; i++) {
+    const r = simulateBall(st, map);
+    st = r.state.pendingReview ? confirmLbw(r.state) : r.state;
+  }
+  const balls = overs * 6 - st.ballsLeft;
+  return { runs: st.runs, wkts: WKTS - st.wicketsInHand, score: `${st.runs}/${WKTS - st.wicketsInHand} (${Math.floor(balls / 6)}.${balls % 6} ov)` };
+}
+
+/** A game between two computer sides: the stronger side is more likely to win. */
+function simGame(a: string, b: string): Result {
+  const pa = STRENGTH[a] / (STRENGTH[a] + STRENGTH[b]);
+  const winner = Math.random() < 0.5 + (pa - 0.5) * 3 ? a : b;
+  const loser = winner === a ? b : a;
+  const r1 = 14 + Math.floor(Math.random() * 14);
+  return { a, b, winner, score: `${TEAMS[winner].short} won by ${1 + Math.floor(Math.random() * 3)} wkts v ${TEAMS[loser].short} (${r1})` };
+}
+
+function table(t: Tour) {
+  return t.group.map((id) => {
+    const games = t.results.filter((r) => (r.a === id || r.b === id) && t.group.includes(r.a) && t.group.includes(r.b));
+    const won = games.filter((r) => r.winner === id).length;
+    return { id, p: games.length, w: won, l: games.length - won, pts: won * 2 };
+  }).sort((x, y) => y.pts - x.pts || STRENGTH[y.id] - STRENGTH[x.id]);
+}
+
+function newTour(mine: string, diff: Diff, overs: number): Tour {
+  const others = NATIONS.filter((n) => n !== mine).sort(() => Math.random() - 0.5);
+  return { mine, diff, overs, group: [mine, ...others.slice(0, 3)], results: [], round: 0, stage: 'group', knockout: {} };
+}
+
+function nextOpponent(t: Tour): string | null {
+  if (t.stage === 'group') return t.group[1 + t.round] ?? null;
+  if (t.stage === 'semi') return t.knockout.semi ?? null;
+  if (t.stage === 'final') return t.knockout.final ?? null;
+  return null;
+}
+
+function Jersey({ id, size = 56 }: { id: string; size?: number }) {
+  const c = TEAMS[id].colours;
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden>
+      <path d="M20 6 L32 12 L44 6 L60 16 L54 28 L48 25 L48 58 L16 58 L16 25 L10 28 L4 16 Z" fill={c.primary} stroke="#fff" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M26 8 Q32 16 38 8" fill="none" stroke={c.secondary} strokeWidth="3" />
+      <rect x="16" y="50" width="32" height="5" fill={c.secondary} />
+      <text x="32" y="42" textAnchor="middle" fontSize="13" fontWeight="900" fontFamily="Arial Black, Arial" fill="#fff" stroke="rgba(0,0,0,0.35)" strokeWidth="0.6">{TEAMS[id].short}</text>
+    </svg>
+  );
+}
 
 // ---------------------------------------------------------------- app
 
-type Screen = { name: 'title' } | { name: 'levels' } | { name: 'howto' } | { name: 'game'; level: number } | { name: 'result'; level: number; won: boolean; runs: number; wkts: number; balls: number; stars: number; line: string };
+type Screen =
+  | { name: 'title' }
+  | { name: 'howto' }
+  | { name: 'pick'; mode: 'cup' | 'quick' }
+  | { name: 'hub' }
+  | { name: 'prematch'; level: Level; oppScore: string; quick?: boolean }
+  | { name: 'game'; level: Level; quick?: boolean }
+  | { name: 'result'; level: Level; quick?: boolean; won: boolean; runs: number; wkts: number; balls: number; line: string };
 
 export default function Arcade() {
   const [screen, setScreen] = useState<Screen>({ name: 'title' });
-  const [prog, setProg] = useState<Progress>({ stars: [0, 0, 0, 0, 0], best: [0, 0, 0, 0, 0] });
-  useEffect(() => { setProg(loadProgress()); }, []);
+  const [tour, setTour] = useState<Tour | null>(null);
+  const [pick, setPick] = useState<{ mine: string; opp: string; diff: Diff; overs: number }>({ mine: 'india', opp: 'aus', diff: 'easy', overs: 2 });
+  useEffect(() => { setTour(loadTour()); }, []);
+  const updateTour = (t: Tour | null) => { setTour(t); saveTour(t); };
 
-  // Enter starts from the title screen.
+  const levelFor = (mine: string, opp: string, diff: Diff, overs: number, target: number, title: string): Level => ({
+    n: 3, team: opp, mine, title, target, balls: overs * 6, wickets: WKTS, pace: STRENGTH[opp], blurb: '', ...DIFF[diff],
+  });
+
+  /** Set up your next tournament match: the opponent bats first. */
+  const prepareNext = (t: Tour) => {
+    const opp = nextOpponent(t);
+    if (!opp) return;
+    const fi = firstInnings(opp, t.mine, t.overs);
+    const title = t.stage === 'group' ? `World Cup · Group match ${t.round + 1}` : t.stage === 'semi' ? 'World Cup · Semi-final' : 'World Cup · FINAL';
+    setScreen({ name: 'prematch', level: levelFor(t.mine, opp, t.diff, t.overs, fi.runs + 1, title), oppScore: fi.score });
+  };
+
+  const finishCupMatch = (won: boolean, line: string) => {
+    if (!tour) return;
+    const t: Tour = JSON.parse(JSON.stringify(tour));
+    const opp = nextOpponent(t)!;
+    t.results.push({ a: t.mine, b: opp, winner: won ? t.mine : opp, score: line });
+    if (t.stage === 'group') {
+      // The other two teams in the group play each other this round too.
+      const rest = t.group.filter((g) => g !== t.mine && g !== opp);
+      if (rest.length === 2) t.results.push(simGame(rest[0], rest[1]));
+      t.round++;
+      if (t.round >= 3) {
+        const top = table(t).slice(0, 2).map((r) => r.id);
+        if (top.includes(t.mine)) {
+          t.stage = 'semi';
+          const outside = NATIONS.filter((n) => !t.group.includes(n)).sort((x, y) => STRENGTH[y] - STRENGTH[x] + (Math.random() - 0.5) * 0.08);
+          t.knockout.semi = outside[0];
+          t.knockout.final = outside[1];
+        } else t.stage = 'out';
+      }
+    } else if (t.stage === 'semi') t.stage = won ? 'final' : 'out';
+    else if (t.stage === 'final') t.stage = won ? 'champion' : 'out';
+    updateTour(t);
+  };
+
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key !== 'Enter') return;
-      if (screen.name === 'title') setScreen({ name: 'levels' });
-      else if (screen.name === 'result') setScreen(screen.won && screen.level < 5 ? { name: 'game', level: screen.level + 1 } : { name: 'game', level: screen.level });
+      if (screen.name === 'title') setScreen({ name: 'pick', mode: 'cup' });
+      else if (screen.name === 'prematch') setScreen({ name: 'game', level: screen.level, quick: screen.quick });
+      else if (screen.name === 'result') setScreen(screen.quick ? { name: 'title' } : { name: 'hub' });
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [screen]);
 
   if (screen.name === 'game') {
-    return <Game key={`${screen.level}-${Date.now()}`} level={LEVELS[screen.level - 1]} onQuit={() => setScreen({ name: 'levels' })} onEnd={(r) => {
-      const p = { stars: [...prog.stars], best: [...prog.best] };
-      const i = screen.level - 1;
-      p.stars[i] = Math.max(p.stars[i], r.stars);
-      p.best[i] = Math.max(p.best[i], r.runs);
-      setProg(p); saveProgress(p);
-      setScreen({ name: 'result', level: screen.level, ...r });
+    return <Game key={`${screen.level.team}-${screen.level.target}-${Date.now()}`} level={screen.level} onQuit={() => setScreen(screen.quick ? { name: 'title' } : { name: 'hub' })} onEnd={(r) => {
+      if (!screen.quick) finishCupMatch(r.won, `${r.runs}/${r.wkts} chasing ${screen.level.target}`);
+      setScreen({ name: 'result', level: screen.level, quick: screen.quick, won: r.won, runs: r.runs, wkts: r.wkts, balls: r.balls, line: r.line });
     }} />;
   }
 
-  const unlocked = (n: number) => n === 1 || prog.stars[n - 2] > 0;
   return (
     <div className="ar">
       <div className="ar-bg" aria-hidden><i className="sky" /><i className="sun" /><i className="sea" /><i className="sand" /><i className="wave" /></div>
+
       {screen.name === 'title' && (
         <div className="ar-center">
           <div className="ar-logo"><span>CAPTAIN&apos;S CALL</span><b>BEACH BLAST</b></div>
-          <p className="ar-tag">Smash sixes on the sand. Outsmart the AI captain.</p>
-          <button className="ar-btn big" onClick={() => { startAudio(); setScreen({ name: 'levels' }); }}>PLAY <small>Enter</small></button>
+          <p className="ar-tag">World Cup cricket on the sand. Outsmart the AI captain.</p>
+          {tour && tour.stage !== 'champion' && tour.stage !== 'out' && <button className="ar-btn big" onClick={() => { startAudio(); setScreen({ name: 'hub' }); }}>CONTINUE WORLD CUP</button>}
+          <button className={`ar-btn ${tour && tour.stage !== 'champion' && tour.stage !== 'out' ? '' : 'big'}`} onClick={() => { startAudio(); setScreen({ name: 'pick', mode: 'cup' }); }}>NEW WORLD CUP <small>Enter</small></button>
+          <button className="ar-btn" onClick={() => { startAudio(); setScreen({ name: 'pick', mode: 'quick' }); }}>QUICK MATCH</button>
           <button className="ar-btn" onClick={() => setScreen({ name: 'howto' })}>HOW TO PLAY</button>
           <div className="ar-keys"><kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> move &amp; aim <kbd>↑</kbd> power <kbd>↓</kbd> block</div>
         </div>
       )}
+
       {screen.name === 'howto' && (
         <div className="ar-center">
           <div className="ar-panel">
             <h2>How to play</h2>
-            <p>Chase the target before you run out of balls or wickets. Beat a level to unlock the next. Five levels, the last one is a Super Over.</p>
+            <p>Pick your country. In each match the other team bats first, then you chase their score. {WKTS} wickets each.</p>
+            <p><b>World Cup:</b> 3 group matches, the top two go to the semi-final, then the final.</p>
             <ul>
               <li><kbd>Space</kbd> <b>Hit</b> the ball. Press as the ball reaches the bat. The yellow spot shows where it will bounce.</li>
               <li><kbd>←</kbd> <kbd>→</kbd> <b>Move</b> the batsman across the crease. That is also where you hit: left side, straight or right side.</li>
@@ -91,44 +204,102 @@ export default function Arcade() {
               <li><kbd>↓</kbd> <b>Block</b> on / off: safe, but no runs.</li>
               <li><kbd>Esc</kbd> pause. Mouse works too: click to hit.</li>
             </ul>
-            <p><b>The AI captain</b> bowls at you. Before every ball it looks at where you hit, whether you are early or late, and picks the delivery and the field to get you out. Its plan shows at the top of the screen.</p>
+            <p><b>The AI captain</b> bowls at you. Before every ball it looks at where you hit, whether you are early or late, and picks the delivery and the field to get you out. Its plan shows at the top right.</p>
+            <p className="ar-small">Real countries and jersey colours; every player and coach is made up.</p>
             <button className="ar-btn" onClick={() => setScreen({ name: 'title' })}>BACK</button>
           </div>
         </div>
       )}
-      {screen.name === 'levels' && (
+
+      {screen.name === 'pick' && (
         <div className="ar-center">
-          <h2 className="ar-h">Choose a level</h2>
-          <div className="ar-levels">
-            {LEVELS.map((l) => {
-              const t = TEAMS[l.team];
-              const open = unlocked(l.n);
-              return (
-                <button key={l.n} className={`ar-level ${open ? '' : 'locked'}`} disabled={!open} onClick={() => { startAudio(); setScreen({ name: 'game', level: l.n }); }} style={{ ['--tc' as string]: t.colours.primary }}>
-                  <span className="num">{l.n === 5 ? 'SO' : l.n}</span>
-                  <b>{l.n === 5 ? 'Super Over' : `v ${t.nation}`}</b>
-                  <span className="need">{l.target} to win · {l.balls} balls · {l.wickets} wkts</span>
-                  <small>{open ? l.blurb : 'Win the level before to unlock'}</small>
-                  <span className="stars">{[1, 2, 3].map((s) => <i key={s} className={prog.stars[l.n - 1] >= s ? 'on' : ''}>★</i>)}</span>
-                  {prog.best[l.n - 1] > 0 && <span className="best">Best {prog.best[l.n - 1]}</span>}
-                </button>
-              );
-            })}
+          <h2 className="ar-h">{screen.mode === 'cup' ? 'Choose your country' : 'Quick match: choose your country'}</h2>
+          <div className="ar-teams">
+            {NATIONS.map((id) => (
+              <button key={id} className={`ar-team ${pick.mine === id ? 'on' : ''}`} onClick={() => setPick({ ...pick, mine: id, opp: pick.opp === id ? NATIONS.find((n) => n !== id)! : pick.opp })}>
+                <Jersey id={id} /><b>{TEAMS[id].nation}</b>
+              </button>
+            ))}
           </div>
-          <button className="ar-btn" onClick={() => setScreen({ name: 'title' })}>BACK</button>
+          {screen.mode === 'quick' && (
+            <>
+              <h3 className="ar-sub">Opponent</h3>
+              <div className="ar-chips">{NATIONS.filter((n) => n !== pick.mine).map((id) => <button key={id} className={`ar-chip ${pick.opp === id ? 'on' : ''}`} style={{ ['--tc' as string]: TEAMS[id].colours.primary }} onClick={() => setPick({ ...pick, opp: id })}>{TEAMS[id].short}</button>)}</div>
+            </>
+          )}
+          <div className="ar-opts">
+            <span>Difficulty</span>{(['easy', 'normal', 'pro'] as Diff[]).map((d) => <button key={d} className={`ar-chip ${pick.diff === d ? 'on' : ''}`} onClick={() => setPick({ ...pick, diff: d })}>{d.toUpperCase()}</button>)}
+            <span style={{ marginLeft: 18 }}>Overs</span>{[1, 2, 3].map((o) => <button key={o} className={`ar-chip ${pick.overs === o ? 'on' : ''}`} onClick={() => setPick({ ...pick, overs: o })}>{o}</button>)}
+          </div>
+          <div className="row" style={{ display: 'flex', gap: 12 }}>
+            <button className="ar-btn" onClick={() => setScreen({ name: 'title' })}>BACK</button>
+            <button className="ar-btn big" onClick={() => {
+              if (screen.mode === 'cup') { const t = newTour(pick.mine, pick.diff, pick.overs); updateTour(t); setScreen({ name: 'hub' }); }
+              else { const fi = firstInnings(pick.opp, pick.mine, pick.overs); setScreen({ name: 'prematch', quick: true, oppScore: fi.score, level: levelFor(pick.mine, pick.opp, pick.diff, pick.overs, fi.runs + 1, 'Quick match') }); }
+            }}>{screen.mode === 'cup' ? 'START WORLD CUP' : 'PLAY'}</button>
+          </div>
         </div>
       )}
+
+      {screen.name === 'hub' && tour && (
+        <div className="ar-center">
+          <div className="ar-hubhead"><Jersey id={tour.mine} size={64} /><div><h2 className="ar-h" style={{ margin: 0 }}>{TEAMS[tour.mine].nation}</h2><span className="ar-small">World Cup · {tour.overs} over{tour.overs > 1 ? 's' : ''} · {tour.diff}</span></div></div>
+          <div className="ar-hub">
+            <div className="ar-panel">
+              <h2>Group table</h2>
+              <table className="ar-table"><thead><tr><th>Team</th><th>P</th><th>W</th><th>L</th><th>Pts</th></tr></thead>
+                <tbody>{table(tour).map((r, i) => <tr key={r.id} className={r.id === tour.mine ? 'me' : ''}><td><span className="dot" style={{ background: TEAMS[r.id].colours.primary }} />{i + 1}. {TEAMS[r.id].nation}</td><td>{r.p}</td><td>{r.w}</td><td>{r.l}</td><td><b>{r.pts}</b></td></tr>)}</tbody>
+              </table>
+              <p className="ar-small">Top two go through to the semi-finals.</p>
+            </div>
+            <div className="ar-panel">
+              <h2>{tour.stage === 'champion' ? 'World Champions!' : tour.stage === 'out' ? 'Knocked out' : 'Next match'}</h2>
+              {tour.stage === 'champion' && <><svg className="ar-trophy" viewBox="0 0 64 64" aria-hidden><path d="M18 8h28v10c0 10-6 18-14 18S18 28 18 18z" fill="#ffd23f" stroke="#c98a00" strokeWidth="2" /><path d="M18 12H8c0 8 4 12 10 12M46 12h10c0 8-4 12-10 12" fill="none" stroke="#ffd23f" strokeWidth="4" /><rect x="28" y="36" width="8" height="10" fill="#e0a800" /><rect x="20" y="46" width="24" height="8" rx="2" fill="#8a5a1a" /></svg><p>{TEAMS[tour.mine].nation} won the World Cup!</p></>}
+              {tour.stage === 'out' && <p>{TEAMS[tour.mine].nation} are out of the World Cup. Try again, maybe on a different difficulty.</p>}
+              {nextOpponent(tour) && (tour.stage === 'group' || tour.stage === 'semi' || tour.stage === 'final') && (
+                <>
+                  <div className="ar-vs"><Jersey id={tour.mine} /><b>v</b><Jersey id={nextOpponent(tour)!} /></div>
+                  <p className="big">{tour.stage === 'group' ? `Group match ${tour.round + 1} of 3` : tour.stage === 'semi' ? 'SEMI-FINAL' : 'FINAL'}: {TEAMS[tour.mine].short} v {TEAMS[nextOpponent(tour)!].nation}</p>
+                  <button className="ar-btn big" onClick={() => { startAudio(); prepareNext(tour); }}>PLAY MATCH</button>
+                </>
+              )}
+              <h3 className="ar-sub" style={{ marginTop: 6 }}>Results</h3>
+              <ul className="ar-results">
+                {tour.results.length === 0 && <li className="ar-small">No games played yet.</li>}
+                {tour.results.slice().reverse().map((r, i) => <li key={i} className={r.a === tour.mine || r.b === tour.mine ? (r.winner === tour.mine ? 'won' : 'lost') : ''}><b>{TEAMS[r.winner].short}</b> beat {TEAMS[r.winner === r.a ? r.b : r.a].short}{r.a === tour.mine || r.b === tour.mine ? ` · ${r.score}` : ''}</li>)}
+              </ul>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <button className="ar-btn" onClick={() => setScreen({ name: 'title' })}>MENU</button>
+            {(tour.stage === 'champion' || tour.stage === 'out') && <button className="ar-btn big" onClick={() => setScreen({ name: 'pick', mode: 'cup' })}>NEW WORLD CUP</button>}
+          </div>
+        </div>
+      )}
+
+      {screen.name === 'prematch' && (
+        <div className="ar-center">
+          <div className="ar-panel result">
+            <span className="ar-small">{screen.level.title}</span>
+            <div className="ar-vs"><Jersey id={screen.level.mine!} size={72} /><b>v</b><Jersey id={screen.level.team} size={72} /></div>
+            <p className="big">{TEAMS[screen.level.team].nation} batted first: {screen.oppScore}</p>
+            <h1 className="win" style={{ fontSize: 44 }}>Chase {screen.level.target}</h1>
+            <p>{screen.level.target} runs from {screen.level.balls} balls, {WKTS} wickets. Their AI captain {TEAMS[screen.level.team].coach.name} is bowling.</p>
+            <button className="ar-btn big" onClick={() => { startAudio(); setScreen({ name: 'game', level: screen.level, quick: screen.quick }); }}>START CHASE <small>Enter</small></button>
+          </div>
+        </div>
+      )}
+
       {screen.name === 'result' && (
         <div className="ar-center">
           <div className="ar-panel result">
-            <h1 className={screen.won ? 'win' : 'lose'}>{screen.won ? 'YOU WIN!' : 'OUT OF LUCK'}</h1>
-            <div className="ar-stars">{[1, 2, 3].map((s) => <i key={s} className={screen.stars >= s ? 'on' : ''}>★</i>)}</div>
-            <p className="big">{screen.runs}/{screen.wkts} from {screen.balls} balls</p>
+            <h1 className={screen.won ? 'win' : 'lose'}>{screen.won ? `${TEAMS[screen.level.mine!].short} WIN!` : `${TEAMS[screen.level.team].short} WIN`}</h1>
+            <p className="big">{screen.runs}/{screen.wkts} from {screen.balls} balls (target {screen.level.target})</p>
             <p>{screen.line}</p>
+            {!screen.quick && tour && <p className="ar-small">{tour.stage === 'champion' ? 'You are World Champions!' : tour.stage === 'out' ? 'Your World Cup is over.' : tour.stage === 'group' ? `Group match ${tour.round} of 3 done.` : tour.stage === 'semi' ? 'Through to the semi-final!' : 'Into the FINAL!'}</p>}
             <div className="row">
-              {screen.won && screen.level < 5 && <button className="ar-btn big" onClick={() => setScreen({ name: 'game', level: screen.level + 1 })}>NEXT LEVEL <small>Enter</small></button>}
-              {(!screen.won || screen.level === 5) && <button className="ar-btn big" onClick={() => setScreen({ name: 'game', level: screen.level })}>PLAY AGAIN <small>Enter</small></button>}
-              <button className="ar-btn" onClick={() => setScreen({ name: 'levels' })}>LEVELS</button>
+              <button className="ar-btn big" onClick={() => setScreen(screen.quick ? { name: 'title' } : { name: 'hub' })}>{screen.quick ? 'MENU' : 'CONTINUE'} <small>Enter</small></button>
+              {screen.quick && <button className="ar-btn" onClick={() => { const fi = firstInnings(screen.level.team, screen.level.mine!, screen.level.balls / 6); setScreen({ name: 'prematch', quick: true, oppScore: fi.score, level: { ...screen.level, target: fi.runs + 1 } }); }}>PLAY AGAIN</button>}
             </div>
           </div>
         </div>
@@ -184,7 +355,7 @@ function lineOf(d: DeliveryId): number {
 function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEnd: (r: { won: boolean; runs: number; wkts: number; balls: number; stars: number; line: string }) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const team = TEAMS[level.team];
-  const us = TEAMS[level.team === 'surfers' ? 'gulls' : 'surfers'];
+  const us = TEAMS[level.mine ?? (level.team === 'surfers' ? 'gulls' : 'surfers')];
   const [hud, setHud] = useState({ runs: 0, wkts: 0, balls: 0, need: level.target, left: level.balls, striker: '', bowler: '', freeHit: false, power: false, block: false, dir: 'straight' as Dir });
   const [ai, setAi] = useState<{ text: string; source: 'ai' | 'rules' } | null>(null);
   const [paused, setPaused] = useState(false);
@@ -738,7 +909,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
           <div className="need"><b>{hud.need}</b> needed from <b>{hud.left}</b> ball{hud.left === 1 ? '' : 's'}</div>
           <div className="lives">{Array.from({ length: level.wickets }, (_, i) => <i key={i} className={i < level.wickets - hud.wkts ? 'on' : ''} />)}</div>
         </div>
-        <div className="ar-level-tag">Level {level.n} · v {team.nation}</div>
+        <div className="ar-level-tag">{level.title ?? `Level ${level.n}`} · v {team.nation}</div>
         {ai && (
           <div className="ar-ai">
             <div className="who"><span className="face" style={{ background: team.colours.primary }}>{team.coach.name.replace(/[^A-Z]/g, '').slice(0, 2)}</span><b>AI captain · {team.coach.name}</b><em className={ai.source}>{ai.source === 'ai' ? 'Claude' : 'offline rules'}</em></div>

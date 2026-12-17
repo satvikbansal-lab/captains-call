@@ -16,6 +16,12 @@ const IN_FIRST = ['Arjun', 'Rohan', 'Aditya', 'Karan', 'Siddharth', 'Varun', 'Ni
 const IN_LAST = ['Mehra', 'Kulkarni', 'Deshpande', 'Rao', 'Pillai', 'Reddy', 'Chauhan', 'Joshi', 'Naik', 'Bhatt', 'Saxena', 'Menon', 'Kapoor', 'Bose', 'Ghosh', 'Arora', 'Bajaj', 'Malik', 'Sinha', 'Trivedi', 'Hegde', 'Iyer', 'Kamath', 'Nair', 'Shetty', 'Wagle', 'Patil', 'Desai', 'Rathi', 'Gokhale'];
 const SEA_FIRST = ['K.', 'P.', 'M.', 'O.', 'C.', 'S.', 'R.', 'T.', 'B.', 'L.', 'J.'];
 const INTL: Record<string, [string[], string[]]> = {
+  nz: [['Liam', 'Jordan', 'Nathan', 'Ethan', 'Riley', 'Callum', 'Oscar', 'Hugo', 'Jared', 'Toby', 'Sam'], ['Harrow', 'Kenning', 'Ashby', 'Ratu', 'Mcleod', 'Fenton', 'Brierley', 'Waititi', 'Ormond', 'Paki', 'Hensley']],
+  pak: [['Bilal', 'Kamran', 'Danish', 'Usama', 'Zeeshan', 'Hamza', 'Adnan', 'Waqas', 'Nabeel', 'Omer', 'Talha'], ['Malik', 'Javed', 'Iqbal', 'Sohail', 'Akhtar', 'Rizwan', 'Hafeez', 'Tanvir', 'Qureshi', 'Anwar', 'Mirza']],
+  sl: [['Sahan', 'Chamath', 'Isuru', 'Nadeesha', 'Ravindu', 'Gayan', 'Hasitha', 'Lasith', 'Pramod', 'Janith', 'Udara'], ['Wickrama', 'Ratnayake', 'Gunasekara', 'Bandara', 'Herath', 'Samarasinghe', 'Rajapaksha', 'Dissanayake', 'Wijesinghe', 'Liyanage', 'Mendis']],
+  wi: [['Jaden', 'Marcus', 'Tyrell', 'Devon', 'Kadeem', 'Jamal', 'Shamar', 'Kevon', 'Akim', 'Rashawn', 'Delano'], ['Charles', 'Bramble', 'Thomas', 'Walcott', 'Phillip', 'Greaves', 'Hinds', 'Motie', 'Carty', 'Edwards', 'Mayers']],
+  ban: [['Rakib', 'Sabbir', 'Nahid', 'Tarek', 'Mahin', 'Jubair', 'Riyad', 'Fahim', 'Arafat', 'Saif', 'Hridoy'], ['Das', 'Hasan', 'Shanto', 'Hridoy', 'Ullah', 'Ali', 'Hossain', 'Sakib', 'Sarkar', 'Patwary', 'Rana']],
+  afg: [['Sharifullah', 'Bashir', 'Waheed', 'Habib', 'Asad', 'Jawad', 'Yama', 'Zia', 'Ehsan', 'Masood', 'Nasir'], ['Gurbaz', 'Zadran', 'Shahidi', 'Omarzai', 'Ishaq', 'Janat', 'Ahmad', 'Safi', 'Rasooli', 'Atal', 'Alikhil']],
   surfers: [SEA_FIRST, ['Krill', 'Pearl', 'Mackerel', 'Oyster', 'Clam', 'Sardine', 'Reef', 'Tide', 'Barnacle', 'Lobster', 'Jelly']],
   sharks: [SEA_FIRST, ['Prawn', 'Kelp', 'Mussel', 'Anchovy', 'Conch', 'Shoal', 'Ripple', 'Trout', 'Bream', 'Limpet', 'Snapper']],
   crabs: [SEA_FIRST, ['Coralie', 'Plankton', 'Urchin', 'Abalone', 'Cockle', 'Seahorse', 'Shrimpy', 'Turtle', 'Blowfish', 'Lagoon', 'Starfish']],
@@ -122,6 +128,25 @@ export const TEAMS: Record<string, Team> = {
     coach: coach('Anand Varma', 'The System', 'Calm, data-driven, fair.', 'Plans every ball from the numbers.', []),
     bowlers: bowlers('in', 142, ['Ishaan Bhatia', 'Varun Deshpande', 'Karan Rao', 'Pranav Hegde', 'Ankit Joshi']) }),
   ...Object.fromEntries(Object.values(RIVALS).map((r) => [r.id, { ...r, level: 'international' as const, city: r.nation, bowlers: r.bowlers.map((b) => ({ ...b, oversLeft: 4 })) }])),
+  // ---- More World Cup nations (real countries, made-up players and coaches; shirts in their real colours) ----
+  nz: T({ id: 'nz', nation: 'New Zealand', short: 'NZ', city: 'New Zealand', level: 'international', colours: { primary: '#141414', secondary: '#3c3c3c' },
+    coach: coach('Grant Hollis', 'Quiet Storm', 'Polite, relentless, never rattled.', 'Tight lines and swing up front, then cutters.', []),
+    bowlers: bowlers('nz', 140, ['Tama Rawiri', 'Blair Kettle', 'Hamish Pryde', 'Corey Lund', 'Reece Ansell']) }),
+  pak: T({ id: 'pak', nation: 'Pakistan', short: 'PAK', city: 'Pakistan', level: 'international', colours: { primary: '#0b7a3e', secondary: '#9fd356' },
+    coach: coach('Tariq Sheraz', 'Raw Pace', 'Fiery, loves fast bowling.', 'Express pace and reverse-swinging yorkers.', []),
+    bowlers: bowlers('pak', 146, ['Adeel Qadir', 'Zubair Khalil', 'Nouman Rauf', 'Salman Nazir', 'Faisal Junaid']) }),
+  sl: T({ id: 'sl', nation: 'Sri Lanka', short: 'SL', city: 'Sri Lanka', level: 'international', colours: { primary: '#1c3f94', secondary: '#ffcc00' },
+    coach: coach('Ruwan Peiris', 'The Slinger', 'Crafty and unorthodox.', 'Slingy yorkers, slower balls and mystery spin.', []),
+    bowlers: bowlers('sl', 136, ['Nuwan Kumarage', 'Lakmal Fonseka', 'Kasun Rodrigo', 'Tharindu Senaratne', 'Asela Jayasena']) }),
+  wi: T({ id: 'wi', nation: 'West Indies', short: 'WI', city: 'West Indies', level: 'international', colours: { primary: '#7b1e3a', secondary: '#f2b705' },
+    coach: coach('Desmond Clarke', 'Calypso', 'Loud, fun, loves the short ball.', 'Bouncers and pace, then the slower ball.', []),
+    bowlers: bowlers('wi', 142, ['Marlon Pascal', 'Dwayne Fortune', 'Tevin Baptiste', 'Kerron Lashley', 'Andre Mcintyre']) }),
+  ban: T({ id: 'ban', nation: 'Bangladesh', short: 'BAN', city: 'Bangladesh', level: 'international', colours: { primary: '#006a4e', secondary: '#e4002b' },
+    coach: coach('Rafiq Hossain', 'Spin Web', 'Patient, spin-first.', 'Spin from both ends, cutters at the death.', []),
+    bowlers: bowlers('ban', 134, ['Arif Chowdhury', 'Imran Kabir', 'Sohel Rahim', 'Nayeem Talukder', 'Rubel Mridha']) }),
+  afg: T({ id: 'afg', nation: 'Afghanistan', short: 'AFG', city: 'Afghanistan', level: 'international', colours: { primary: '#1d5fd1', secondary: '#d32011' },
+    coach: coach('Nabi Zadran', 'Wrist Magic', 'Bold and fearless.', 'Wrist spin to strangle you, then a quick yorker.', []),
+    bowlers: bowlers('afg', 136, ['Zubaid Naveed', 'Farid Popal', 'Hamid Wardak', 'Sami Shinwari', 'Omar Stanikzai']) }),
 };
 
 export function teamById(id: string): Team {
