@@ -442,7 +442,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       ctx.save();
       if (g.shake > now) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
       const inField = g.fieldAnim && now >= g.fieldAnim.start;
-      if (inField) drawField(ctx, W, H, g, now);
+      if (inField) drawField(ctx, W, H, g, now, deco);
       else drawPitchView(ctx, W, H, g, now, deco);
       // particles
       for (const p of g.particles) {
@@ -589,54 +589,133 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   }
 
   // ---- drawing: top-down field when the ball is hit
-  function drawField(ctx: CanvasRenderingContext2D, W: number, H: number, g: typeof G.current, now: number) {
+  function drawField(ctx: CanvasRenderingContext2D, W: number, H: number, g: typeof G.current, now: number, deco: Deco) {
+    // A 3D camera that turns from behind the batter and chases the ball.
+    // World: batter at the origin, +z towards the bowler, +x the off side (screen right in the batting view).
     const fa = g.fieldAnim!;
     const slow = g.slowmo && now < g.slowmo + 700 ? 0.45 : 1;
     const u = Math.min(1, ((now - fa.start) * slow) / fa.dur);
-    ctx.fillStyle = '#efd9a6'; ctx.fillRect(0, 0, W, H);
-    let gr = ctx.createLinearGradient(0, 0, 0, H * 0.12);
-    gr.addColorStop(0, '#0f6e9e'); gr.addColorStop(1, '#22b0c8');
-    ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H * 0.1);
-    const R = Math.min(W * 0.4, H * 0.44), cx = W / 2, cy = H * 0.56;
-    ctx.save();
-    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip();
-    for (let i = -10; i < 10; i++) { ctx.fillStyle = i % 2 ? '#79b443' : '#86c04d'; ctx.fillRect(cx - R, cy + i * R * 0.1, 2 * R, R * 0.1); }
-    ctx.restore();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
-    ctx.setLineDash([4, 6]); ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R * 0.45, 0, 7); ctx.stroke(); ctx.setLineDash([]);
-    const pw = R * 0.05, ph = R * 0.32;
-    ctx.fillStyle = '#d2b67c'; ctx.fillRect(cx - pw / 2, cy - ph / 2, pw, ph);
-    const bx = cx, by = cy + ph / 2 - 4;
-    // fielders
-    const field = g.ball?.field ?? [];
-    const ballXY = (k: number) => {
-      const a = (fa.angle * Math.PI) / 180;
-      const target = fa.caught && fa.fielder ? { x: bx + fa.fielder.x * R, y: by + fa.fielder.y * R } : { x: bx + Math.sin(a) * fa.dist * R, y: by - Math.cos(a) * fa.dist * R };
-      return { x: bx + (target.x - bx) * k, y: by + (target.y - by) * k };
+    const FIELD_C = { x: 0, z: 10 }, RB = 62; // boundary circle
+    const a = (fa.angle * Math.PI) / 180;
+    // where the ball ends up
+    const end = fa.caught && fa.fielder ? { x: fa.fielder.x * RB, z: -fa.fielder.y * RB } : { x: Math.sin(a) * fa.dist * RB, z: Math.cos(a) * fa.dist * RB };
+    const ease = fa.runs >= 4 || fa.caught ? u : 1 - (1 - u) * (1 - u);
+    const ball = { x: end.x * ease, z: end.z * ease, y: 0.9 + fa.height * Math.sin(u * Math.PI) * (fa.runs >= 6 ? 26 : fa.caught ? 16 : 3) + (1 - u) * 0.2 };
+    if (fa.runs >= 6 && u > 0.92) ball.y = Math.max(0, ball.y);
+    // camera: turn towards the shot, then follow
+    const turn = Math.min(1, u / 0.22);
+    const yawTarget = Math.atan2(end.x, end.z);
+    const yaw = yawTarget * (turn * turn * (3 - 2 * turn));
+    const fwd = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    const target = { x: ball.x * 0.85 - fwd.x * 14, z: ball.z * 0.85 - fwd.z * 14 };
+    const kc = Math.min(1, u / 0.33);
+    const cam = { x: target.x * kc, z: -C + (target.z + C) * kc, y: 3.6 + Math.min(10, ball.y * 0.25) };
+    const hz = H * 0.34;
+    const f = H * 1.05;
+    const proj = (x: number, z: number, y = 0) => {
+      const dx = x - cam.x, dz = z - cam.z;
+      const rx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+      const rz = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+      if (rz < 0.6) return null;
+      return { x: W / 2 + (f * rx) / rz, y: hz + (f * (cam.y - y)) / rz, s: f / rz, rz };
     };
-    const ballNow = ballXY(fa.runs >= 4 || fa.caught ? u : 1 - (1 - u) * (1 - u));
-    for (const id of field) {
-      const p = fielderXY(id);
-      let x = bx + p.x * R, y = by + p.y * R;
-      // the nearest fielder runs to the ball
-      const d = Math.hypot(ballNow.x - x, ballNow.y - y);
-      if (d < R * 0.5 && !(fa.runs >= 4)) { const k = Math.min(1, u * 1.2); x += (ballNow.x - x) * k * 0.9; y += (ballNow.y - y) * k * 0.9; }
-      topFig(ctx, x, y, R * 0.035, team.colours.primary);
+    /** Fill a ground polygon, clipped at the camera's near plane so it never flips. */
+    const groundPoly = (pts0: [number, number][], fill: string) => {
+      const cs = pts0.map(([x, z]) => { const dx = x - cam.x, dz = z - cam.z; return { rx: dx * Math.cos(yaw) - dz * Math.sin(yaw), rz: dx * Math.sin(yaw) + dz * Math.cos(yaw) }; });
+      const out: { rx: number; rz: number }[] = [];
+      for (let i = 0; i < cs.length; i++) {
+        const A = cs[i], B = cs[(i + 1) % cs.length];
+        const ain = A.rz >= 0.6, bin = B.rz >= 0.6;
+        if (ain) out.push(A);
+        if (ain !== bin) { const t = (0.6 - A.rz) / (B.rz - A.rz); out.push({ rx: A.rx + (B.rx - A.rx) * t, rz: 0.6 }); }
+      }
+      if (out.length < 3) return;
+      ctx.fillStyle = fill; ctx.beginPath();
+      out.forEach((c, i) => { const x = W / 2 + (f * c.rx) / c.rz, y = hz + (f * cam.y) / c.rz; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.closePath(); ctx.fill();
+    };
+    // sky, sea, sand
+    let gr = ctx.createLinearGradient(0, 0, 0, hz);
+    gr.addColorStop(0, '#2f86d6'); gr.addColorStop(1, '#bfe6fb');
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, W, hz + 1);
+    for (const c of deco.clouds) { const x = (((c.x * W - yaw * W * 0.6 + now * c.v) % (W + 300)) + W + 300) % (W + 300) - 150; cloud(ctx, x, c.y * hz, c.s * H); }
+    gr = ctx.createLinearGradient(0, hz, 0, hz + H * 0.05);
+    gr.addColorStop(0, '#0f6e9e'); gr.addColorStop(1, '#22b0c8');
+    ctx.fillStyle = gr; ctx.fillRect(0, hz, W, H * 0.05);
+    ctx.fillStyle = '#efd9a6'; ctx.fillRect(0, hz + H * 0.05, W, H);
+    // grass: the boundary circle, with mowing stripes
+    const circle: [number, number][] = Array.from({ length: 120 }, (_, i) => { const t = (i / 120) * Math.PI * 2; return [FIELD_C.x + Math.sin(t) * RB, FIELD_C.z + Math.cos(t) * RB]; });
+    groundPoly(circle, '#7fb946');
+    ctx.save();
+    {
+      // clip stripes to the grass
+      const path = new Path2D();
+      let first = true;
+      for (const [x, z] of circle) { const p = proj(x, z); if (!p) continue; if (first) { path.moveTo(p.x, p.y); first = false; } else path.lineTo(p.x, p.y); }
+      path.lineTo(W + 2000, H + 2000); path.lineTo(-2000, H + 2000); path.closePath();
+      ctx.clip(path);
+      for (let z0 = -60; z0 < 80; z0 += 8) groundPoly([[-80, z0], [80, z0], [80, z0 + 4], [-80, z0 + 4]], 'rgba(255,255,255,0.07)');
     }
-    topFig(ctx, bx, by + 6, R * 0.03, '#f2f2f2'); // keeper-ish / umpire marker
-    // batters running for 1-3
-    if (fa.runs > 0 && fa.runs < 4) {
-      const legs = fa.runs, k = Math.min(legs, u * legs * 1.1);
-      const leg = Math.floor(k), frac = k - leg;
-      const off = (leg % 2 === 0 ? frac : 1 - frac) * (ph - 8);
-      topFig(ctx, cx - pw, by - off, R * 0.03, us.colours.primary);
-      topFig(ctx, cx + pw, cy - ph / 2 + 4 + off, R * 0.03, us.colours.primary);
-    } else { topFig(ctx, cx - pw, by, R * 0.03, us.colours.primary); topFig(ctx, cx + pw, cy - ph / 2 + 4, R * 0.03, us.colours.primary); }
-    // ball with its shadow and height
-    const hgt = fa.height * Math.sin(u * Math.PI) * R * 0.25;
-    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(ballNow.x, ballNow.y, 6, 3, 0, 0, 7); ctx.fill();
-    ctx.fillStyle = '#f2f53a'; ctx.strokeStyle = '#6a6a10';
-    ctx.beginPath(); ctx.arc(ballNow.x, ballNow.y - hgt, 5 + hgt / R * 14, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    const ring = circle.map(([x, z]) => proj(x, z)).filter(Boolean) as { x: number; y: number }[];
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath();
+    { let prev: { x: number; y: number } | null = null; for (let i = 0; i <= circle.length; i++) { const [x, z] = circle[i % circle.length]; const p = proj(x, z); if (p && prev) ctx.lineTo(p.x, p.y); else if (p) ctx.moveTo(p.x, p.y); prev = p; } }
+    ctx.stroke();
+    void ring;
+    // mowing stripes as darker rings, and the 30-yard circle
+    for (const [r, col, wdt] of [[48, 'rgba(60,120,30,0.18)', 10], [34, 'rgba(60,120,30,0.18)', 8], [22, 'rgba(255,255,255,0.45)', 1.5]] as [number, string, number][]) {
+      ctx.strokeStyle = col; ctx.lineWidth = wdt; ctx.beginPath(); let started = false;
+      for (let i = 0; i <= 120; i++) { const t = (i / 120) * Math.PI * 2; const p = proj(FIELD_C.x + Math.sin(t) * r, FIELD_C.z + Math.cos(t) * r); if (!p) { started = false; continue; } if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); }
+      ctx.stroke();
+    }
+    // the pitch
+    groundPoly([[-1.5, -1.5], [1.5, -1.5], [1.5, 21.6], [-1.5, 21.6]], '#d2b67c');
+    // everything with height, drawn far to near
+    type Sprite = { rz: number; draw: () => void };
+    const sprites: Sprite[] = [];
+    for (const it of deco.ring) {
+      const p = proj(FIELD_C.x + Math.sin(it.t) * it.r, FIELD_C.z + Math.cos(it.t) * it.r);
+      if (!p || p.x < -200 || p.x > W + 200) continue;
+      sprites.push({ rz: p.rz, draw: () => (it.kind === 'palm' ? palm(ctx, p.x, p.y, p.s) : it.kind === 'umb' ? umbrella(ctx, p.x, p.y, p.s, it.c) : it.kind === 'flag' ? flag(ctx, p.x, p.y, p.s, now) : person(ctx, p.x, p.y, p.s * 0.9, it.c, fa.runs >= 4 && u > 0.6 && Math.sin(now / 120 + it.t * 9) > 0)) });
+    }
+    // fielders: the nearest one runs to the ball
+    const field = g.ball?.field ?? [];
+    for (const id of field) {
+      const q = fielderXY(id);
+      let x = q.x * RB, z = -q.y * RB;
+      const d = Math.hypot(ball.x - x, ball.z - z);
+      if (d < RB * 0.45 && fa.runs < 4) { const k = Math.min(1, u * 1.25) * 0.92; x += (ball.x - x) * k; z += (ball.z - z) * k; }
+      const p = proj(x, z); if (!p) continue;
+      const catching = fa.caught && d < 6 && u > 0.8;
+      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, team.colours.primary, catching, team.colours.secondary) });
+    }
+    // batters running
+    const legs = fa.runs > 0 && fa.runs < 4 ? fa.runs : 0;
+    const k = legs ? Math.min(legs, u * legs * 1.1) : 0;
+    const leg = Math.floor(k), frac = k - leg;
+    const run = legs ? (leg % 2 === 0 ? frac : 1 - frac) * 19 : 0;
+    for (const [x, z] of [[-0.6, run], [0.6, 19 - run]] as [number, number][]) {
+      const p = proj(x, z); if (!p) continue;
+      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, us.colours.primary, false, us.colours.secondary) });
+    }
+    // stumps at both ends
+    for (const z of [-1.2, 20.1]) { const p = proj(0, z); if (p) sprites.push({ rz: p.rz, draw: () => stumps(ctx, p, false, 0) }); }
+    // the ball and its shadow
+    const bp = proj(ball.x, ball.z, ball.y), sp = proj(ball.x, ball.z, 0);
+    if (sp) sprites.push({ rz: sp.rz + 0.01, draw: () => { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(sp.x, sp.y, Math.max(2, 0.1 * sp.s), Math.max(1, 0.04 * sp.s), 0, 0, 7); ctx.fill(); } });
+    if (bp) sprites.push({ rz: bp.rz - 0.01, draw: () => {
+      // a short trail behind the ball
+      for (let i = 1; i <= 5; i++) {
+        const uu = Math.max(0, u - i * 0.02), ee = fa.runs >= 4 || fa.caught ? uu : 1 - (1 - uu) * (1 - uu);
+        const tp = proj(end.x * ee, end.z * ee, 0.9 + fa.height * Math.sin(uu * Math.PI) * (fa.runs >= 6 ? 26 : fa.caught ? 16 : 3));
+        if (!tp) continue;
+        ctx.fillStyle = `rgba(255,255,200,${0.35 - i * 0.06})`; ctx.beginPath(); ctx.arc(tp.x, tp.y, Math.max(3, 0.08 * tp.s) * (1 - i * 0.12), 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = '#f2f53a'; ctx.strokeStyle = '#6a6a10'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(bp.x, bp.y, Math.max(5, 0.09 * bp.s), 0, 7); ctx.fill(); ctx.stroke();
+    } });
+    sprites.sort((p, q) => q.rz - p.rz);
+    for (const sp2 of sprites) sp2.draw();
+    // the replay inset of the pitch, top-left, like TV
     if (u > 0.98 && fa.runs >= 4 && !fa.caught) { ctx.font = `900 ${Math.round(H * 0.12)}px "Arial Black", Arial`; ctx.textAlign = 'center'; ctx.fillStyle = fa.runs >= 6 ? '#ffd23f' : '#2bd4ff'; ctx.strokeStyle = '#0d2b3e'; ctx.lineWidth = 6; ctx.strokeText(fa.runs >= 6 ? 'SIX!' : 'FOUR!', W / 2, H * 0.3); ctx.fillText(fa.runs >= 6 ? 'SIX!' : 'FOUR!', W / 2, H * 0.3); }
   }
 
@@ -693,7 +772,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
 
 // ---------------------------------------------------------------- art (all drawn in code)
 
-interface Deco { clouds: { x: number; y: number; s: number; v: number }[]; beach: { kind: 'palm' | 'umb' | 'person'; x: number; z: number; c: string }[]; flags: number[] }
+interface Deco { clouds: { x: number; y: number; s: number; v: number }[]; beach: { kind: 'palm' | 'umb' | 'person'; x: number; z: number; c: string }[]; flags: number[]; ring: { kind: 'palm' | 'umb' | 'person' | 'flag'; t: number; r: number; c: string }[] }
 function makeDeco(): Deco {
   const rnd = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
   const cols = ['#ff6b6b', '#ffd166', '#06d6a0', '#118ab2', '#f78c6b', '#9b5de5', '#ffffff'];
@@ -702,7 +781,14 @@ function makeDeco(): Deco {
   for (let i = 0; i < 16; i++) beach.push({ kind: 'umb', x: (rnd() - 0.5) * 160, z: 69 + rnd() * 6, c: cols[i % cols.length] });
   for (let i = 0; i < 40; i++) beach.push({ kind: 'person', x: (rnd() - 0.5) * 150, z: 67.5 + rnd() * 5, c: cols[Math.floor(rnd() * cols.length)] });
   beach.sort((a, b) => b.z - a.z);
+  // Around the whole ground, for the camera that follows the ball.
+  const ring: Deco['ring'] = [];
+  for (let i = 0; i < 16; i++) ring.push({ kind: 'flag', t: (i / 16) * Math.PI * 2, r: 63.5, c: '' });
+  for (let i = 0; i < 90; i++) ring.push({ kind: 'person', t: rnd() * Math.PI * 2, r: 66 + rnd() * 6, c: cols[Math.floor(rnd() * cols.length)] });
+  for (let i = 0; i < 26; i++) ring.push({ kind: 'umb', t: rnd() * Math.PI * 2, r: 70 + rnd() * 6, c: cols[i % cols.length] });
+  for (let i = 0; i < 30; i++) ring.push({ kind: 'palm', t: rnd() * Math.PI * 2, r: 80 + rnd() * 25, c: '' });
   return {
+    ring,
     clouds: Array.from({ length: 5 }, () => ({ x: rnd(), y: 0.2 + rnd() * 0.5, s: 0.03 + rnd() * 0.03, v: 0.004 + rnd() * 0.006 })),
     beach,
     flags: [-60, -42, -26, -12, 12, 26, 42, 60],
