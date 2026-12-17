@@ -110,6 +110,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
   const [coachNote, setCoachNote] = useState<{ text: string; source: 'ai' | 'rules' } | null>(null);
   const sledgedRef = useRef(false);
   const beach = theme === 'beach';
+  const hasKeyboard = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches;
   const aiBowls = beach && (session?.setup.mode ?? spec.kind) === 'quick'; // vs AI on the beach: the computer bowls for you
   const [fieldNow, setFieldNow] = useState<Field | null>(null);
   const [crab, setCrab] = useState<number | null>(null);
@@ -363,6 +364,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
       const t = world ? world.startDelivery(deliveryId, bowler.kmh) : { release: performance.now() + 1500, arrival: performance.now() + 2500 };
       live.current = { st, deliveryId, field, kmh: bowler.kmh, release: t.release, arrival: t.arrival, w, ws, done: false, plan };
       setTiming({ release: t.release, arrival: t.arrival, w });
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       setP('bat-live');
       // The hint appears as the ball is released (you can read the delivery from the hand).
       if (r) later(() => { if (live.current && !live.current.done) setHint(r.text); }, t.release - performance.now());
@@ -375,7 +377,12 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
     const b = live.current;
     if (!b || b.done || phaseRef.current !== 'bat-live') return;
     const now = performance.now();
-    if (now < b.release - 150) return; // too soon: the bowler hasn't let go yet
+    if (now < b.release - 150) {
+      // Too soon: the bowler hasn't let go yet. Say so, so it doesn't feel like the key did nothing.
+      setTimingResult({ text: 'WAIT FOR THE BALL', colour: '#ffffff' });
+      later(() => setTimingResult((t) => (t?.text === 'WAIT FOR THE BALL' ? null : t)), 700);
+      return;
+    }
     const { shot, rescued } = makeShot(dir, kind, b.deliveryId, b.field, difficulty, now - b.arrival);
     worldRef.current?.playShot(shot);
     const a = Math.abs(shot.timingErrMs);
@@ -461,8 +468,10 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
       else if (k === 's' || k === 'arrowdown') { e.preventDefault(); setKind((x) => (x === 'defend' ? 'ground' : 'defend')); }
       else if (k === ' ' || e.code === 'Space') { e.preventDefault(); hit(); }
     };
+    const onUp = (e: KeyboardEvent) => { if (e.key === ' ' || e.code === 'Space') e.preventDefault(); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onUp);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onUp); };
   });
 
   // The batter shuffles across the crease with the chosen direction (left / right keys).
@@ -668,7 +677,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
         <>
           <button className="bx-tap" aria-label="Play the shot (tap anywhere or press Space)" onPointerDown={(e) => { e.preventDefault(); hit(); }} />
           <ShotControls dir={dir} kind={kind} setDir={setDir} setKind={setKind} live={phase === 'bat-live'} rec={rec} />
-          {phase === 'bat-live' && <div className="bx-taphint">Tap the screen to hit</div>}
+          {phase === 'bat-live' && <div className="bx-taphint">{hasKeyboard ? 'Press SPACE to hit' : 'Tap the screen to hit'}</div>}
         </>
       )}
 
