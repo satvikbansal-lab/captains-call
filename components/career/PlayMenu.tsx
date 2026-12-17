@@ -16,7 +16,7 @@ export default function PlayMenu({ onBack, go }: { onBack: () => void; go: (s: S
   if (!career) return null;
   const fx = currentFixture(career);
   const blocked = blockingEvents(career).length > 0;
-  const teams = Object.values(TEAMS).filter((t) => t.id !== career.teamId && (t.level === 'domestic' || career.stage >= (t.level === 'franchise' ? 2 : 4)));
+  const teams = Object.values(TEAMS).filter((t) => t.id !== career.teamId && !['surfers', 'sharks', 'crabs', 'gulls'].includes(t.id) && (t.level === 'domestic' || career.stage >= (t.level === 'franchise' ? 2 : 4)));
   const venues = VENUES.filter((v) => career.unlockedVenues.includes(v.id));
 
   return (

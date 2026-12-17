@@ -9,7 +9,9 @@ import { squadFor, teamById, type Team } from './world';
 // it, and your teammates from the story), the opposition, and who bowls when.
 
 export interface MatchSpec {
-  kind: 'career' | 'exhibition' | 'quick';
+  kind: 'career' | 'exhibition' | 'quick' | 'versus';
+  /** Beach Edition: you control a whole team (no career player), against the AI or a friend. */
+  beach?: { ourTeam: string };
   opponentId: string;
   venueId: string;
   fixtureId: string;
@@ -37,6 +39,16 @@ export function meAsBowler(s: CareerState): Bowler {
 
 export function buildSetup(s: CareerState, spec: MatchSpec, batFirst: 'us' | 'them', seed: number): SessionSetup {
   const overs = s.settings.overs;
+  if (spec.beach) {
+    const ours = teamById(spec.beach.ourTeam), theirs = teamById(spec.opponentId);
+    const xi = squadFor(ours, 31), theirXi = squadFor(theirs, 57);
+    return {
+      mode: spec.kind === 'versus' ? 'versus' : 'quick', overs, venueId: spec.venueId, fixtureId: spec.fixtureId, competition: spec.competition, label: spec.label,
+      us: { team: ours, xi, bowlers: fiveBowlers(ours, xi) },
+      them: { team: theirs, xi: theirXi, bowlers: fiveBowlers(theirs, theirXi) },
+      playerBowls: true, myOvers: [], batFirst, seed,
+    };
+  }
   const ours = teamById(s.teamId);
   const theirs = teamById(spec.opponentId);
   const xi = squadFor(ours, 77 + s.stage);

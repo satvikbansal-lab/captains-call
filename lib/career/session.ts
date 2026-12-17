@@ -17,7 +17,7 @@ export interface Side {
 }
 
 export interface SessionSetup {
-  mode: 'career' | 'quick';
+  mode: 'career' | 'quick' | 'versus'; // versus: two people on one phone, both sides human
   overs: number;
   venueId: string;
   fixtureId: string;
@@ -70,7 +70,7 @@ function makeInnings(setup: SessionSetup, batting: 'us' | 'them', target: number
 
 /** In a Super Over (and in quick matches) you play every ball for your side. */
 export function playerControlsAll(s: Session): boolean {
-  return s.setup.mode === 'quick' || s.innings.length > 2;
+  return s.setup.mode !== 'career' || s.innings.length > 2;
 }
 
 export function superOversPlayed(s: Session): number {
@@ -104,6 +104,11 @@ export function nextStep(s: Session): Step {
   const inn = current(s);
   const st = inn.state;
   const all = playerControlsAll(s);
+  if (s.setup.mode === 'versus' && st.status === 'live' && !st.pendingReview) {
+    // Two players: every ball starts with the bowler choosing a delivery; then the batter plays it.
+    return st.currentBowlerId ? 'bowl' : 'bowl-start';
+  }
+  if (s.setup.mode === 'versus' && st.pendingReview) return 'review';
   if (st.pendingReview) return inn.batting === 'us' && (all || st.log[st.log.length - 1]?.strikerId === ME) ? 'review' : 'sim';
   if (st.status !== 'live') {
     if (s.innings.length % 2 === 1) return 'break'; // first innings (of the match or of a Super Over) is over
@@ -140,10 +145,11 @@ export function withState(s: Session, state: MatchState): Session {
 }
 
 /** Starts an over the player controls: their own over in a career match, or the next bowler's in a quick match. */
-export function startPlayerOver(s: Session): Session {
+export function startPlayerOver(s: Session, bowlerId?: string): Session {
+  if (bowlerId) return withState(s, startOver(current(s).state, bowlerId));
   const st = current(s).state;
   const meCanBowl = eligibleBowlers(st).some((b) => b.id === ME);
-  const id = s.setup.mode === 'quick' ? pickBowlerNotMe(st) : s.innings.length > 2 && !meCanBowl ? pickBowlerNotMe(st) : ME;
+  const id = s.setup.mode !== 'career' ? pickBowlerNotMe(st) : s.innings.length > 2 && !meCanBowl ? pickBowlerNotMe(st) : ME;
   return withState(s, startOver(st, id));
 }
 

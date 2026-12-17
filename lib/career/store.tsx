@@ -10,8 +10,7 @@ import type { CareerState, CharId, Effects, MatchRecord, Settings } from './type
 // after every change. A match in progress is saved too, so a refresh mid-over
 // resumes exactly where you were.
 
-const KEY = 'captains-call-career-v1';
-const MATCH_KEY = 'captains-call-match-v1';
+const DEFAULT_KEY = 'captains-call-career-v1';
 
 type Action =
   | { type: 'load'; state: CareerState | null }
@@ -63,7 +62,8 @@ interface Store {
 
 export interface SavedMatch {
   session: Session;
-  kind: 'career' | 'exhibition' | 'quick';
+  kind: 'career' | 'exhibition' | 'quick' | 'versus';
+  spec?: import('./matchSetup').MatchSpec;
   savedAt: number;
 }
 
@@ -86,7 +86,9 @@ function write(key: string, v: unknown) {
   }
 }
 
-export function CareerProvider({ children }: { children: ReactNode }) {
+export function CareerProvider({ children, storageKey = DEFAULT_KEY }: { children: ReactNode; storageKey?: string }) {
+  const KEY = storageKey;
+  const MATCH_KEY = storageKey.replace('career', 'match');
   const [career, dispatch] = useReducer(reducer, null);
   const [loaded, setLoaded] = useState(false);
   const [savedMatch, setSavedMatch] = useState<SavedMatch | null>(null);
@@ -100,12 +102,12 @@ export function CareerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (loaded) write(KEY, career);
-  }, [career, loaded]);
+  }, [career, loaded, KEY]);
 
   const saveMatch = useCallback((m: SavedMatch | null) => {
     setSavedMatch(m);
     write(MATCH_KEY, m);
-  }, []);
+  }, [MATCH_KEY]);
 
   const value = useMemo(() => ({ career, loaded, dispatch, saveMatch, savedMatch }), [career, loaded, saveMatch, savedMatch]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

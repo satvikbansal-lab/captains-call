@@ -6,6 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { DELIVERIES, flightTimeMs } from '@/lib/engine/deliveries';
 import { POSITION_BY_ID } from '@/lib/engine/field';
 import type { BallRecord, DeliveryId, Field, FieldPositionId, ShotInput } from '@/lib/engine/types';
+import { buildBeach, beachSkyTexture, sandTexture, wetPitchTexture, type Beach } from './beach';
 import { Human, loadPlayerAsset, type Kit } from './human';
 import { boardTexture, crowdTexture, glowTexture, grassBumpTexture, grassTexture, pitchTexture, skyTexture } from './textures';
 
@@ -95,7 +96,11 @@ export class CricketWorld {
   private tvLook = new THREE.Vector3(0, 0.45, 8.6);
   private lookAt = new THREE.Vector3().copy(this.tvLook);
 
-  constructor(canvas: HTMLCanvasElement) {
+  readonly theme: 'stadium' | 'beach';
+  private beach: Beach | null = null;
+
+  constructor(canvas: HTMLCanvasElement, opts: { theme?: 'stadium' | 'beach' } = {}) {
+    this.theme = opts.theme ?? 'stadium';
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -104,16 +109,21 @@ export class CricketWorld {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    this.scene.background = skyTexture();
-    this.scene.fog = new THREE.Fog(0x0e1a33, 140, 320);
+    const beach = this.theme === 'beach';
+    this.scene.background = beach ? beachSkyTexture() : skyTexture();
+    this.scene.fog = beach ? new THREE.Fog(0xd7f0fb, 220, 700) : new THREE.Fog(0x0e1a33, 140, 320);
     this.camera.position.copy(this.tvPos);
     this.camera.lookAt(this.tvLook);
 
     this.buildGround();
-    this.buildStadium();
+    if (beach) this.beach = buildBeach(this.scene, BOUNDARY);
+    else this.buildStadium();
     this.buildLights();
 
-    const ballMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x444444, roughness: 0.4 });
+    // A taped tennis ball on the beach, a white ball in the stadium.
+    const ballMat = beach
+      ? new THREE.MeshStandardMaterial({ color: 0xd9ef3c, emissive: 0x2a3300, roughness: 0.7 })
+      : new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x444444, roughness: 0.4 });
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(0.036 * BALL_SCALE, 16, 12), ballMat);
     this.ball.visible = false;
     this.scene.add(this.ball);
@@ -144,20 +154,28 @@ export class CricketWorld {
   // ---------- Building the stadium ----------
 
   private buildGround() {
-    const grass = new THREE.Mesh(
-      new THREE.CircleGeometry(BOUNDARY + 6, 96),
-      new THREE.MeshStandardMaterial({ map: grassTexture(), bumpMap: grassBumpTexture(), bumpScale: 0.6, roughness: 0.92 }),
-    );
-    grass.rotation.x = -Math.PI / 2;
-    grass.receiveShadow = true;
-    this.scene.add(grass);
-    // A darker apron outside the rope.
-    const apron = new THREE.Mesh(new THREE.RingGeometry(BOUNDARY + 6, 92, 96), new THREE.MeshStandardMaterial({ color: 0x1d4f2a, roughness: 1 }));
-    apron.rotation.x = -Math.PI / 2;
-    apron.position.y = -0.01;
-    this.scene.add(apron);
+    const beach = this.theme === 'beach';
+    if (beach) {
+      const field = new THREE.Mesh(new THREE.CircleGeometry(BOUNDARY + 2, 96), new THREE.MeshStandardMaterial({ map: sandTexture(16), roughness: 1, color: 0xf3dfb2 }));
+      field.rotation.x = -Math.PI / 2;
+      field.receiveShadow = true;
+      this.scene.add(field);
+    } else {
+      const grass = new THREE.Mesh(
+        new THREE.CircleGeometry(BOUNDARY + 6, 96),
+        new THREE.MeshStandardMaterial({ map: grassTexture(), bumpMap: grassBumpTexture(), bumpScale: 0.6, roughness: 0.92 }),
+      );
+      grass.rotation.x = -Math.PI / 2;
+      grass.receiveShadow = true;
+      this.scene.add(grass);
+      // A darker apron outside the rope.
+      const apron = new THREE.Mesh(new THREE.RingGeometry(BOUNDARY + 6, 92, 96), new THREE.MeshStandardMaterial({ color: 0x1d4f2a, roughness: 1 }));
+      apron.rotation.x = -Math.PI / 2;
+      apron.position.y = -0.01;
+      this.scene.add(apron);
+    }
 
-    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(3.05, 22), new THREE.MeshStandardMaterial({ map: pitchTexture(), roughness: 0.9 }));
+    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(3.05, 22), new THREE.MeshStandardMaterial({ map: beach ? wetPitchTexture() : pitchTexture(), roughness: 0.9 }));
     pitch.rotation.x = -Math.PI / 2;
     pitch.position.y = 0.01;
     pitch.receiveShadow = true;
@@ -174,7 +192,7 @@ export class CricketWorld {
     }
     this.scene.add(dots);
 
-    const rope = new THREE.Mesh(new THREE.TorusGeometry(BOUNDARY, 0.12, 6, 160), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x333333 }));
+    const rope = new THREE.Mesh(new THREE.TorusGeometry(BOUNDARY, 0.12, 6, 160), new THREE.MeshStandardMaterial({ color: beach ? 0xff5a36 : 0xffffff, emissive: 0x333333 }));
     rope.rotation.x = Math.PI / 2;
     rope.position.y = 0.12;
     this.scene.add(rope);
@@ -241,6 +259,18 @@ export class CricketWorld {
     Object.assign(key.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 10, far: 140 });
     this.scene.add(key, key.target);
 
+    if (this.theme === 'beach') {
+      // Bright midday sun on the beach.
+      this.hemi.color.set(0xcfe9ff);
+      this.hemi.groundColor.set(0xd9b77a);
+      this.hemi.intensity = 1.5;
+      key.intensity = 2.8;
+      key.color.set(0xfff1d6);
+      const fill = new THREE.DirectionalLight(0xffffff, 0.6);
+      fill.position.set(40, 50, 30);
+      this.scene.add(fill);
+      return;
+    }
     // Stars above the stadium.
     const starPos: number[] = [];
     for (let i = 0; i < 500; i++) {
@@ -295,10 +325,11 @@ export class CricketWorld {
     if (!this.asset) return;
     for (const r of [this.bowler, this.batter, this.nonStriker, this.keeper, this.umpire]) if (r) this.scene.remove(r.root);
     const fk = this.fieldingKit, bk = this.battingKit;
+    const gear = this.theme !== 'beach'; // beach cricket: caps, no helmets or pads
     this.bowler = this.human({ shirt: fk.shirt, trousers: fk.trousers, skin: '#8d5524', cap: fk.cap ?? fk.shirt, backName: this.bowlerName, backNumber: this.bowlerNumber });
-    this.batter = this.human({ shirt: bk.shirt, trousers: bk.trousers, skin: '#c68642', helmet: true, pads: true, bat: true, gloves: '#f5f5f5' });
-    this.nonStriker = this.human({ shirt: bk.shirt, trousers: bk.trousers, skin: '#a86b3c', helmet: true, pads: true, bat: true, gloves: '#f5f5f5' });
-    this.keeper = this.human({ shirt: fk.shirt, trousers: fk.trousers, skin: '#e0ac69', pads: true, gloves: '#f3d36b', cap: fk.cap ?? fk.shirt });
+    this.batter = this.human({ shirt: bk.shirt, trousers: bk.trousers, skin: '#c68642', helmet: gear, pads: gear, cap: gear ? undefined : bk.cap ?? bk.shirt, bat: true, gloves: '#f5f5f5' });
+    this.nonStriker = this.human({ shirt: bk.shirt, trousers: bk.trousers, skin: '#a86b3c', helmet: gear, pads: gear, cap: gear ? undefined : bk.cap ?? bk.shirt, bat: true, gloves: '#f5f5f5' });
+    this.keeper = this.human({ shirt: fk.shirt, trousers: fk.trousers, skin: '#e0ac69', pads: gear, gloves: '#f3d36b', cap: fk.cap ?? fk.shirt });
     this.umpire = this.human({ shirt: '#f2f2f2', trousers: '#1e1e1e', skin: '#e0ac69', cap: '#f2f2f2', shoes: '#1e1e1e' });
     for (const r of [this.bowler, this.batter, this.nonStriker, this.keeper, this.umpire]) this.scene.add(r.root);
     this.resetPositions();
@@ -403,6 +434,13 @@ export class CricketWorld {
     c.width = 4; c.height = 256;
     const g = c.getContext('2d')!;
     const grad = g.createLinearGradient(0, 0, 0, 256);
+    if (this.theme === 'beach' && time === 'day') {
+      this.scene.background = beachSkyTexture();
+      (this.scene.fog as THREE.Fog).color.set(0xd7f0fb);
+      this.bloom.strength = 0.15;
+      this.renderer.toneMappingExposure = 1.0;
+      return;
+    }
     if (time === 'day') { grad.addColorStop(0, '#3f7fd0'); grad.addColorStop(0.55, '#9cc8ef'); grad.addColorStop(1, '#e8f1f7'); }
     else { grad.addColorStop(0, '#1d2a5c'); grad.addColorStop(0.5, '#a0507a'); grad.addColorStop(0.8, '#f29a55'); grad.addColorStop(1, '#ffd28a'); }
     g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
@@ -703,6 +741,7 @@ export class CricketWorld {
     if (this.disposed) return;
     const now = performance.now();
     const dt = Math.min(0.05, this.clock.getDelta());
+    this.beach?.update(now / 1000);
     if (!this.asset) {
       this.render();
       this.raf = requestAnimationFrame(this.tick);

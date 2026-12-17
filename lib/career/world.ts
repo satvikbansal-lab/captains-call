@@ -78,6 +78,20 @@ export const TEAMS: Record<string, Team> = {
   southern: T({ id: 'southern', nation: 'Southern Stars', short: 'SS', city: 'Chennai', level: 'domestic', colours: { primary: '#7c3aed', secondary: '#fde047' },
     coach: coach('K. Raman', 'The Professor', 'Quiet and clever.', 'Spin in the middle, yorkers at the death.', ['We have studied you.', 'Same shot again? We are waiting.']),
     bowlers: bowlers('ss', 128, ['Vedant Iyer', 'Kunal Menon', 'Akshay Hegde', 'Sameer Kamath', 'Tushar Nair']) }),
+  // ---- Beach cricket sides (Beach Edition) ----
+  surfers: T({ id: 'surfers', nation: 'Sunset Surfers', short: 'SUR', city: 'Sunset Cove', level: 'domestic', colours: { primary: '#ff7a1a', secondary: '#1b2a4a' },
+    coach: coach('Rocky Fernandes', 'Big Swing', 'Loud, flashy, loves a short ball.', 'Bangs it in short, then surprises you with a yorker.', ['Duck!', 'Too quick for you?']),
+    bowlers: bowlers('sur', 132, ['Rocky Fernandes', 'Danny Pinto', 'Max Rodrigues', 'Tito Costa', 'Ash Menezes']) }),
+  sharks: T({ id: 'sharks', nation: 'Sand Sharks', short: 'SHK', city: 'Palm Bay', level: 'domestic', colours: { primary: '#1d6fb8', secondary: '#e9d2a0' },
+    coach: coach('Meena Iyer', 'The Shark', 'Patient and ruthless.', 'Studies where you hit it, then takes that shot away and waits for a mistake.', ['Smell that? Fear.', 'Circling...']),
+    bowlers: bowlers('shk', 130, ['Arjun Nair', 'Kiran Pillai', 'Sid Menon', 'Leo Thomas', 'Ravi Kurup']) }),
+  crabs: T({ id: 'crabs', nation: 'Coconut Crabs', short: 'CRB', city: 'Coral Point', level: 'domestic', colours: { primary: '#d7263d', secondary: '#f6d55c' },
+    coach: coach('Benny Dsouza', 'Sideways', 'Tricky, loves variations.', 'Never bowls the same ball twice: slower balls, wide yorkers and spin.', ['Sideways, sideways!', 'Read that one?']),
+    bowlers: bowlers('crb', 126, ['Benny Dsouza', 'Joel Mascarenhas', 'Vik Shetty', 'Paddy Lobo', 'Sunny Bhat']) }),
+  gulls: T({ id: 'gulls', nation: 'Seagull Strikers', short: 'SGL', city: 'Lighthouse Beach', level: 'domestic', colours: { primary: '#f2f2f2', secondary: '#2bb3c9' },
+    coach: coach('Tara Singh', 'High Flyer', 'Bold and attacking.', 'Attacks the stumps and dares you to hit over the top.', ['Up, up and away!', 'Swing and a miss!']),
+    bowlers: bowlers('sgl', 134, ['Tara Singh', 'Manny Gill', 'Ollie Grewal', 'Jas Sandhu', 'Neel Bedi']) }),
+
   // ---- Franchise league ----
   monarchs: T({ id: 'monarchs', nation: 'Mumbai Monarchs', short: 'MUM', city: 'Mumbai', level: 'franchise', colours: { primary: '#0b3d91', secondary: '#d4af37' },
     coach: coach('Anand Varma', 'The System', 'Calm, data-driven, fair.', 'Plans every ball from the numbers.', []),
@@ -125,6 +139,9 @@ export const VENUES: Venue[] = [
   { id: 'newlands', name: 'Newlands', city: 'Cape Town', country: 'South Africa', map: { x: 53.5, y: 77 }, time: 'day', crowd: ['#007a4d', '#ffb612', '#ffffff'], boundary: 66, feel: 'Table Mountain behind the bowler\'s arm.', unlock: 'Play for India' },
   { id: 'mcg', name: 'Melbourne Cricket Ground', city: 'Melbourne', country: 'Australia', map: { x: 88.5, y: 79 }, time: 'night', crowd: ['#ffcd00', '#00843d', '#1f4fd1'], boundary: 72, feel: 'The biggest ground of all. Ninety thousand seats.', unlock: 'Play for India' },
   { id: 'scg', name: 'Sydney Cricket Ground', city: 'Sydney', country: 'Australia', map: { x: 90.5, y: 76 }, time: 'day', crowd: ['#ffcd00', '#00843d', '#ffffff'], boundary: 68, feel: 'Old stands, harbour light and a pitch that helps spin.', unlock: 'Play for India' },
+  { id: 'sunset-cove', name: 'Sunset Cove', city: 'Sunset Cove', country: 'Beach', map: { x: 0, y: 0 }, time: 'day', crowd: [], boundary: 60, feel: 'Soft sand, a lazy sea breeze and a crowd on towels.', unlock: '' },
+  { id: 'palm-bay', name: 'Palm Bay', city: 'Palm Bay', country: 'Beach', map: { x: 0, y: 0 }, time: 'dusk', crowd: [], boundary: 60, feel: 'Golden hour. The ball is hard to pick against the sunset.', unlock: '' },
+  { id: 'coral-point', name: 'Coral Point', city: 'Coral Point', country: 'Beach', map: { x: 0, y: 0 }, time: 'day', crowd: [], boundary: 60, feel: 'Bright midday sun and short boundaries by the water.', unlock: '' },
 ];
 
 export function venueById(id: string): Venue {

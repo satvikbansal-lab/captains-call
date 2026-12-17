@@ -1,5 +1,5 @@
-import App from '@/components/career/App';
+import BeachApp from '@/components/beach/BeachApp';
 
 export default function Page() {
-  return <App />;
+  return <BeachApp />;
 }

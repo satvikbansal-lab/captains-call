@@ -26,7 +26,7 @@ import { effectChips } from './EventScene';
 // bowl by picking type, line and length, and the other balls are simulated by the
 // same rules engine. Every ball is saved, so a refresh resumes mid-over.
 
-type Phase = 'super' | 'tip-bat' | 'tip-bowl' | 'toss' | 'idle' | 'wait' | 'bat-live' | 'bowl-setup' | 'bowl-live' | 'anim' | 'sim' | 'your-over' | 'review' | 'break' | 'sledge' | 'paused';
+type Phase = 'pick-bowler' | 'super' | 'tip-bat' | 'tip-bowl' | 'toss' | 'idle' | 'wait' | 'bat-live' | 'bowl-setup' | 'bowl-live' | 'anim' | 'sim' | 'your-over' | 'review' | 'break' | 'sledge' | 'paused';
 type Banner = { text: string; tone: 'gold' | 'red' | 'white' | 'blue' } | null;
 
 interface LiveBall {
@@ -64,11 +64,12 @@ function ballText(st: MatchState, r: BallRecord, names: Record<string, string>):
   return `${r.over - 1}.${r.legalBallInOver + (res.extraType ? 0 : 1)} ${names[r.bowlerId] ?? r.bowlerId} to ${names[r.strikerId] ?? r.strikerId}: ${what}`;
 }
 
-export default function MatchPlay({ spec, resume, onExit, onFinished }: {
+export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 'stadium' }: {
   spec: MatchSpec;
   resume?: boolean;
   onExit: () => void;
-  onFinished: (record: MatchRecord, before: { reputation: number; confidence: number; money: number }) => void;
+  onFinished: (record: MatchRecord, before: { reputation: number; confidence: number; money: number }, session: Session) => void;
+  theme?: 'stadium' | 'beach';
 }) {
   const { career, dispatch, savedMatch, saveMatch } = useCareer();
   const s = career!;
@@ -135,7 +136,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
     import('@/lib/three/world').then(({ CricketWorld: CW }) => {
       if (dead || !canvasRef.current) return;
       try {
-        world = new CW(canvasRef.current);
+        world = new CW(canvasRef.current, { theme });
       } catch {
         setGlFailed(true);
         setReady(true);
@@ -172,7 +173,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
   const commitSession = useCallback((next: Session) => {
     sessRef.current = next;
     setSession(next);
-    saveMatch({ session: next, kind: spec.kind, savedAt: Date.now() });
+    saveMatch({ session: next, kind: spec.kind, spec, savedAt: Date.now() });
   }, [saveMatch, spec.kind]);
 
   // ---------- Toss ----------
@@ -216,6 +217,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
       prepareBatBall();
     } else if (step === 'bowl-start') {
       skipRef.current = false;
+      if (session.setup.mode !== 'career') { setP('pick-bowler'); return; } // you choose who bowls, like a captain
       if (playerControlsAll(session)) { commitSession(startPlayerOver(session)); return; }
       setP('your-over');
     } else if (step === 'bowl') {
@@ -292,6 +294,11 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
       st = startOver(st, ok ? plan.bowlerId : eligibleBowlers(st)[0].id);
     }
     setCoachNote({ text: plan.reason, source: plan.source });
+    launchBatBall(st, plan.deliveryId, plan.field, assist, plan);
+  }
+
+  /** The ball is coming: start the run-up and give the batter the timing bar. */
+  function launchBatBall(st: MatchState, deliveryId: DeliveryId, field: Field, showTip: boolean, plan?: CoachPlan, delayMs = 700) {
     const bowler = st.bowlers.find((b) => b.id === st.currentBowlerId)!;
     const world = worldRef.current;
     const c = careerRef.current!;
@@ -299,8 +306,8 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
     const w = timingWindows(bowler.kmh, false, ws);
     world?.settle();
     world?.setBowler(bowler.name);
-    world?.setField(plan.field);
-    const r = assist ? recommend(plan.deliveryId, plan.field) : null;
+    world?.setField(field);
+    const r = showTip ? recommend(deliveryId, field) : null;
     setRec(r ? { dir: r.dir, kind: r.kind } : null);
     setHint(null);
     setWhy(null);
@@ -308,14 +315,14 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
     setTimingResult(null);
     later(() => {
       if (phaseRef.current !== 'wait') return;
-      const t = world ? world.startDelivery(plan.deliveryId, bowler.kmh) : { release: performance.now() + 1500, arrival: performance.now() + 2500 };
-      live.current = { st, deliveryId: plan.deliveryId, field: plan.field, kmh: bowler.kmh, release: t.release, arrival: t.arrival, w, ws, done: false, plan };
+      const t = world ? world.startDelivery(deliveryId, bowler.kmh) : { release: performance.now() + 1500, arrival: performance.now() + 2500 };
+      live.current = { st, deliveryId, field, kmh: bowler.kmh, release: t.release, arrival: t.arrival, w, ws, done: false, plan };
       setTiming({ release: t.release, arrival: t.arrival, w });
       setP('bat-live');
       // The hint appears as the ball is released (you can read the delivery from the hand).
       if (r) later(() => { if (live.current && !live.current.done) setHint(r.text); }, t.release - performance.now());
       later(() => resolveBat(null), t.arrival + w.edge + 80 - performance.now());
-    }, 700);
+    }, delayMs);
   }
 
   function hit() {
@@ -357,7 +364,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
   function animateOutcome(state: MatchState, record: BallRecord, after?: () => void) {
     setP('anim');
     // Save the result now, so refreshing during the replay can't undo a wicket.
-    saveMatch({ session: withState(sessRef.current!, state), kind: spec.kind, savedAt: Date.now() });
+    saveMatch({ session: withState(sessRef.current!, state), kind: spec.kind, spec, savedAt: Date.now() });
     setTiming(null);
     setHint(null);
     const r = record.result;
@@ -444,6 +451,13 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
     const type = force?.type ?? bType, line = force?.line ?? bLine, length = force?.length ?? bLength;
     const d = deliveryFor(bowler.type, type, line, length);
     const field = repairField(FIELD_FOR[d], st);
+    if (sess.setup.mode === 'versus') {
+      // Two players: the other person bats this ball. No tip, so the delivery stays a surprise.
+      setHint(null);
+      setP('wait');
+      launchBatBall(st, d, field, false, undefined, 300);
+      return;
+    }
     const batter = batters[st.strikerId] ?? { id: st.strikerId, name: st.strikerId, role: 'bat', skill: 0.4, aggression: 0.4, weakVs: [] };
     const rng = mulberry32((st.seed ^ Math.imul(st.deliveries + 11, 0x9e3779b1)) >>> 0);
     const shot = aiShot(d, field, batter, bowler.kmh, { runsNeeded: st.target === null ? null : st.target - st.runs, ballsLeft: st.ballsLeft, wicketsInHand: st.wicketsInHand, totalBalls: st.totalOvers * 6 }, rng);
@@ -492,7 +506,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
     saveMatch(null);
     if (spec.kind === 'career') dispatch({ type: 'match-done', record });
     else if (spec.kind === 'exhibition') dispatch({ type: 'exhibition-done', record });
-    onFinished(record, before.current);
+    onFinished(record, before.current, sess);
   }
 
   function resolveSledge(choiceId: string) {
@@ -502,7 +516,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
 
   // ---------- Render ----------
   const st = session ? current(session).state : null;
-  const us = session?.setup.us.team ?? teamById(s.teamId);
+  const us = session?.setup.us.team ?? teamById(spec.beach?.ourTeam ?? s.teamId);
   const them = session?.setup.them.team ?? teamById(spec.opponentId);
   const batTeam = battingSide === 'us' ? us : them;
   const bowlerId = st?.currentBowlerId ?? live.current?.st.currentBowlerId ?? st?.lastOverBowlerId ?? null;
@@ -528,6 +542,8 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
   const sug = phase === 'bowl-setup' && st ? suggestBowl(st.bowlers.find((b) => b.id === bowlerId)?.type ?? 'pace', batters[st.strikerId]?.weakVs ?? [], st.bouncersThisOver >= 1) : null;
   const deliveryPreview = phase === 'bowl-setup' && st && bowlerId ? DELIVERIES[deliveryFor(st.bowlers.find((b) => b.id === bowlerId)?.type ?? 'pace', bType, bLine, bLength)] : null;
   const ev = EVENTS.sledge;
+  const versus0 = spec.kind === 'versus';
+  const versus = session?.setup.mode === 'versus';
 
   return (
     <div className="mx" ref={wrapRef} data-phase={phase} data-step={session ? nextStep(session) : "none"}>
@@ -595,6 +611,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
       )}
 
       {/* Bowling controls */}
+      {st && phase === 'bowl-setup' && versus && <div className="mx-hint" style={{ background: 'rgba(0,0,0,0.75)' }}>Player {battingSide === 'us' ? 2 : 1}: choose your ball. Player {battingSide === 'us' ? 1 : 2}, no peeking!</div>}
       {st && phase === 'bowl-setup' && (
         <div className="pad">
           <div className="bowl-sel">
@@ -619,7 +636,19 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
           <button className="cc-btn" onClick={() => { skipRef.current = true; }}>Skip to my turn</button>
         </div>
       ) : null}
-      {phase === 'wait' && <div className="mx-hint" style={{ background: 'rgba(0,0,0,0.7)' }}>{bowlerId ? names[bowlerId] : 'The bowler'} is running in…{coachNote?.source === 'ai' ? ' (AI coach plan)' : ''}</div>}
+      {versus && st && (phase === 'bowl-setup' || phase === 'wait' || phase === 'bat-live') && (
+        <div className="vs-turn">
+          <span style={{ background: batTeam.colours.primary }}>{battingSide === 'us' ? 'P1' : 'P2'} BAT · {batTeam.short}</span>
+          <span style={{ background: (battingSide === 'us' ? them : us).colours.primary }}>{battingSide === 'us' ? 'P2' : 'P1'} BOWL · {(battingSide === 'us' ? them : us).short}</span>
+        </div>
+      )}
+      {!versus && spec.kind !== 'career' && coachNote && battingSide === 'us' && (phase === 'wait' || phase === 'bat-live') && (
+        <div className="ai-card">
+          <b>AI captain · {them.coach.name}</b> <span className={`cc-tag ${coachNote.source === 'ai' ? 'blue' : ''}`}>{coachNote.source === 'ai' ? 'Claude' : 'offline rules'}</span>
+          <p>{coachNote.text}</p>
+        </div>
+      )}
+      {phase === 'wait' && <div className="mx-hint" style={{ background: 'rgba(0,0,0,0.7)' }}>{bowlerId ? names[bowlerId] : 'The bowler'} is running in…</div>}
 
       {/* Overlays */}
       {phase === 'toss' && (
@@ -630,7 +659,16 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
             <p className="dim">{spec.label}. {s.settings.overs} overs a side, real T20 rules{spec.final ? '. This is the final.' : '.'}</p>
             {spec.kind === 'career' && Number(s.flags.suspended ?? 0) > 0 && <p className="gold">You are suspended for this match. You watch from the dressing room while your team plays.</p>}
             {!toss && <button className="cc-btn big" disabled={!ready} onClick={doToss}>{ready ? 'Toss the coin' : 'Loading…'}</button>}
-            {toss?.won && (
+            {toss && versus0 && (
+              <>
+                <h2 className="gold">{toss.won ? `Player 1 (${us.nation})` : `Player 2 (${them.nation})`} won the toss!</h2>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <button className="cc-btn big" onClick={() => startMatch(toss.won)}>Bat first</button>
+                  <button className="cc-btn big blue" onClick={() => startMatch(!toss.won)}>Bowl first</button>
+                </div>
+              </>
+            )}
+            {toss?.won && !versus0 && (
               <>
                 <h2 className="gold">You won the toss!</h2>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -639,7 +677,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
                 </div>
               </>
             )}
-            {toss && !toss.won && (
+            {toss && !toss.won && !versus0 && (
               <>
                 <h2>{them.nation} won the toss and chose to {toss.choice} first.</h2>
                 <button className="cc-btn big" onClick={() => startMatch(toss.choice === 'bowl')}>{toss.choice === 'bowl' ? "Let's bat" : "Let's bowl"}</button>
@@ -695,6 +733,26 @@ export default function MatchPlay({ spec, resume, onExit, onFinished }: {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {st.reviewsLeft > 0 && <button className="cc-btn big blue" onClick={() => review(true)}>Review (DRS)</button>}
               <button className="cc-btn big ghost" onClick={() => review(false)}>Walk off</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {phase === 'pick-bowler' && session && st && (
+        <div className="mx-overlay">
+          <div className="mx-card cc-panel">
+            <h3>Over {st.overNumber} of {st.totalOvers}</h3>
+            <h2>{versus ? `Player ${battingSide === 'us' ? 2 : 1} (${(battingSide === 'us' ? them : us).nation}), pick your bowler` : 'Pick your bowler'}</h2>
+            <p className="dim small">A bowler can bowl at most {Math.max(1, Math.ceil(st.totalOvers / 5))} over{st.totalOvers > 5 ? 's' : ''} and never two in a row.</p>
+            <div style={{ display: 'grid', gap: 8 }}>
+              {st.bowlers.map((b) => {
+                const ok = eligibleBowlers(st).some((e) => e.id === b.id);
+                return (
+                  <button key={b.id} className="opt" disabled={!ok} style={{ opacity: ok ? 1 : 0.4 }} onClick={() => { commitSession(startPlayerOver(sessRef.current!, b.id)); setP('idle'); }}>
+                    {b.name}<small>{b.style} · {b.kmh} km/h · {figs(b.id)}{ok ? '' : b.id === st.lastOverBowlerId ? ' · bowled the last over' : ' · no overs left'}</small>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

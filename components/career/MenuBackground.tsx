@@ -6,7 +6,7 @@ import type { CricketWorld } from '@/lib/three/world';
 // The 3D stadium behind the menus: a slow broadcast orbit around the ground.
 // Falls back to a dark gradient if WebGL is not available.
 
-export default function MenuBackground({ time = 'night', dim = false }: { time?: 'day' | 'dusk' | 'night'; dim?: boolean }) {
+export default function MenuBackground({ time = 'night', dim = false, theme = 'stadium' }: { time?: 'day' | 'dusk' | 'night'; dim?: boolean; theme?: 'stadium' | 'beach' }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<CricketWorld | null>(null);
@@ -20,7 +20,7 @@ export default function MenuBackground({ time = 'night', dim = false }: { time?:
       .then(({ CricketWorld: CW }) => {
         if (dead || !canvasRef.current) return;
         try {
-          world = new CW(canvasRef.current);
+          world = new CW(canvasRef.current, { theme });
         } catch {
           setFailed(true);
           return;

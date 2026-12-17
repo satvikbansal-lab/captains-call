@@ -23,11 +23,13 @@ const REGIONS = [
   { label: 'SOUTH AFRICA', x: 53, y: 84 }, { label: 'AUSTRALIA', x: 86, y: 70 },
 ];
 
+const GROUNDS = VENUES.filter((v) => v.country !== 'Beach');
+
 export default function WorldTour({ onBack, onPlay }: { onBack: () => void; onPlay: (spec: MatchSpec) => void }) {
   const { career } = useCareer();
   const [sel, setSel] = useState<string>(career?.unlockedVenues[0] ?? 'pune');
   if (!career) return null;
-  const v = VENUES.find((x) => x.id === sel)!;
+  const v = GROUNDS.find((x) => x.id === sel)!;
   const open = career.unlockedVenues.includes(v.id);
   const opp = homeTeamFor(v, career.teamId);
 
@@ -35,14 +37,14 @@ export default function WorldTour({ onBack, onPlay }: { onBack: () => void; onPl
     <>
       <button className="cc-back" onClick={onBack}>‹ Home</button>
       <div className="sub">
-        <div className="sub-head"><div><h3>World Tour</h3><h1>The great grounds</h1></div><span className="dim small">{career.unlockedVenues.length} of {VENUES.length} unlocked</span></div>
+        <div className="sub-head"><div><h3>World Tour</h3><h1>The great grounds</h1></div><span className="dim small">{career.unlockedVenues.length} of {GROUNDS.length} unlocked</span></div>
         <div className="worldmap" role="group" aria-label="World map of cricket grounds">
           <svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden>
             {Array.from({ length: 11 }, (_, i) => <line key={`v${i}`} x1={i * 10} y1="0" x2={i * 10} y2="50" stroke="rgba(255,255,255,0.05)" strokeWidth="0.15" />)}
             {Array.from({ length: 6 }, (_, i) => <line key={`h${i}`} x1="0" y1={i * 10} x2="100" y2={i * 10} stroke="rgba(255,255,255,0.05)" strokeWidth="0.15" />)}
           </svg>
           {REGIONS.map((r) => <span key={r.label} style={{ position: 'absolute', left: `${r.x}%`, top: `${r.y}%`, transform: 'translate(-50%,-50%)', fontFamily: 'var(--cc-cond)', fontWeight: 900, letterSpacing: '0.2em', fontSize: 'clamp(9px, 1.6vw, 15px)', color: 'rgba(255,255,255,0.13)' }}>{r.label}</span>)}
-          {VENUES.map((x) => (
+          {GROUNDS.map((x) => (
             <button key={x.id} className={`pin ${career.unlockedVenues.includes(x.id) ? '' : 'locked'} ${x.id === sel ? 'on' : ''}`} style={{ left: `${x.map.x}%`, top: `${x.map.y}%` }} onClick={() => setSel(x.id)} aria-label={x.name} title={x.name} />
           ))}
         </div>
@@ -62,7 +64,7 @@ export default function WorldTour({ onBack, onPlay }: { onBack: () => void; onPl
             ) : <p className="gold small" style={{ marginTop: 12 }}>How to unlock: {v.unlock}</p>}
           </div>
           <div className="venue-list">
-            {VENUES.map((x) => (
+            {GROUNDS.map((x) => (
               <button key={x.id} className={`venue ${x.id === sel ? 'on' : ''} ${career.unlockedVenues.includes(x.id) ? '' : 'locked'}`} onClick={() => setSel(x.id)}>
                 <b className="cond">{x.name}</b><br /><span className="dim small">{x.city}</span>
               </button>
