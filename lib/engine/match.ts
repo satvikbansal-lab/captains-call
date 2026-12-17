@@ -68,6 +68,10 @@ export interface BallInput {
   grudge?: number; // rival grudge: makes the enforcer more erratic
   /** Difficulty and form: wider (>1) or narrower (<1) timing windows. */
   windowScale?: number;
+  /** How far fielders reach (1 = normal, <1 = slower fielders, bigger gaps). */
+  fieldReach?: number;
+  /** Good timing with a lofted shot that suits the ball can also clear the rope. */
+  powerSix?: boolean;
 }
 
 /** Works out what happens off the bat. Pure skill: no randomness here. */
@@ -78,7 +82,9 @@ export function shotOutcome(
   bowlerKmh: number,
   momentum = false,
   windowScale = 1,
+  opts: { reach?: number; powerSix?: boolean } = {},
 ): BallResult {
+  const R = opts.reach ?? 1;
   const spec = DELIVERIES[deliveryId];
   const w = timingWindows(bowlerKmh, momentum, windowScale);
   const base = { runsOffBat: 0, extras: 0, ruleRefs: [] as string[] };
@@ -122,7 +128,7 @@ export function shotOutcome(
       }
       return { ...base, quality, runsOffBat: 0, description: 'Defended, a little uncertainly. Dot ball.' };
     }
-    const gap = !fielderNear(field, shot.angle, { deep: false, within: 20 });
+    const gap = !fielderNear(field, shot.angle, { deep: false, within: 20 * R });
     if (quality === 'perfect' && gap) return { ...base, quality, runsOffBat: 1, description: 'Soft hands, dropped into the gap. Quick single.' };
     return { ...base, quality, runsOffBat: 0, description: 'Solid defence. Dot ball.' };
   }
@@ -149,7 +155,7 @@ export function shotOutcome(
     }
     // Early: mistimed, off the toe of the bat or a leading edge.
     if (shot.lofted) {
-      const catcher = fielderNear(field, shot.angle, { within: 30 });
+      const catcher = fielderNear(field, shot.angle, { within: 30 * R });
       if (catcher) {
         return { ...base, quality, wicket: 'caught', fielder: catcher, description: `Too early, a leading edge straight to ${POSITION_BY_ID[catcher].label.toLowerCase()}. Caught!` };
       }
@@ -159,12 +165,12 @@ export function shotOutcome(
   }
 
   const suit = shotSuitability(spec, shot.angle, shot.lofted, quality === 'perfect');
-  const deepNear = fielderNear(field, shot.angle, { deep: true, within: 18 });
-  const ringNear = fielderNear(field, shot.angle, { deep: false, within: quality === 'perfect' ? 12 : 16 });
+  const deepNear = fielderNear(field, shot.angle, { deep: true, within: 18 * R });
+  const ringNear = fielderNear(field, shot.angle, { deep: false, within: (quality === 'perfect' ? 12 : 16) * R });
 
   if (suit === 'bad') {
     if (shot.lofted) {
-      const catcher = fielderNear(field, shot.angle, { within: 22 });
+      const catcher = fielderNear(field, shot.angle, { within: 22 * R });
       if (catcher) {
         return { ...base, quality, wicket: 'caught', fielder: catcher, description: `Wrong shot for that ball. Skied to ${POSITION_BY_ID[catcher].label.toLowerCase()}... caught!` };
       }
@@ -175,6 +181,7 @@ export function shotOutcome(
 
   if (shot.lofted) {
     if (quality === 'perfect') return { ...base, quality, runsOffBat: 6, description: 'Timed to perfection. SIX!' };
+    if (opts.powerSix && suit === 'best' && !deepNear) return { ...base, quality, runsOffBat: 6, description: 'Good timing and full power. That clears the rope. SIX!' };
     if (deepNear) {
       if (suit === 'best') return { ...base, quality, runsOffBat: 1, description: `Hit well, but ${POSITION_BY_ID[deepNear].label.toLowerCase()} cuts it off on the bounce. One run.` };
       return {
@@ -227,7 +234,7 @@ export function bowlBall(s: MatchState, input: BallInput): { state: MatchState; 
   }
   const executionOff = rng() < spec.wideRisk * erratic;
 
-  const off = shotOutcome(input.deliveryId, input.field, input.shot, bowler.kmh, input.momentum, input.windowScale ?? 1);
+  const off = shotOutcome(input.deliveryId, input.field, input.shot, bowler.kmh, input.momentum, input.windowScale ?? 1, { reach: input.fieldReach, powerSix: input.powerSix });
   const result: BallResult = { ...off, ruleRefs: [...ruleRefs, ...off.ruleRefs] };
 
   // Wide: the ball drifted out of reach (or over head height) and the batter didn't hit it.
@@ -420,3 +427,15 @@ export function playHistorySummary(log: BallRecord[]) {
 }
 
 export type PlayHistory = ReturnType<typeof playHistorySummary>;
+
+/**
+ * The batters push for an extra run after the ball (arcade "Shift to run").
+ * Safe: one more run and they swap ends. Not safe: the striker is run out.
+ */
+export function quickRun(s: MatchState, safe: boolean): MatchState {
+  // Allowed after the last ball too: a single off the final delivery can still win it.
+  if (s.status === 'won' || s.wicketsInHand <= 0 || s.pendingReview) return s;
+  s = { ...s, status: 'live' };
+  if (safe) return checkResult({ ...swapStrike(s), runs: s.runs + 1 });
+  return checkResult(applyWicket(s, s.strikerId));
+}

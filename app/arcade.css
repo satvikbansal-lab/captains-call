@@ -128,3 +128,8 @@
 .ar-me input{font:900 18px/1 Arial;padding:8px 10px;border-radius:8px;border:2px solid #ffd23f;background:#fffbe8;color:#222;width:180px;text-transform:uppercase}
 .ar-me input[type=number]{width:80px}
 .ar-myinn{display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px}
+
+.ar-mode .pw.run { opacity: .45; }
+.ar-mode .pw.run.ready { opacity: 1; background: #ffd23f; color: #3a2600; border-color: #fff; animation: ar-pulse .6s ease-in-out infinite alternate; }
+.ar-mode .pw.run.running { opacity: 1; background: #3ddc84; color: #063; border-color: #fff; }
+@keyframes ar-pulse { from { transform: scale(1); } to { transform: scale(1.08); } }

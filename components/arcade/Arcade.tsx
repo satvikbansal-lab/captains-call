@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TEAMS, squadFor } from '@/lib/career/world';
 import { DELIVERIES, flightTimeMs, timingWindows } from '@/lib/engine/deliveries';
 import { FIELD_POSITIONS } from '@/lib/engine/field';
-import { bowlBall, confirmLbw, createMatch, eligibleBowlers, playHistorySummary, runsNeeded, startOver } from '@/lib/engine/match';
+import { bowlBall, confirmLbw, createMatch, eligibleBowlers, playHistorySummary, quickRun, runsNeeded, startOver } from '@/lib/engine/match';
 import { aimFor, recommend, type Dir, type Kind } from '@/lib/engine/controls';
 import { simulateBall } from '@/lib/engine/ai';
 import type { BallRecord, DeliveryId, Field, MatchState, ShotInput } from '@/lib/engine/types';
@@ -21,7 +21,7 @@ import { batCrack, roar, startAudio, stumpsHit } from '@/lib/client/audio';
 // ---------------------------------------------------------------- World Cup
 
 /** One match to play: you chase `target` with your team (`mine`) against `team`. */
-interface Level { n: number; team: string; mine?: string; title?: string; target: number; balls: number; wickets: number; pace: number; scale: number; slow: number; assist: 'easy' | 'normal' | 'pro'; blurb: string }
+interface Level { n: number; team: string; mine?: string; title?: string; target: number; balls: number; wickets: number; pace: number; scale: number; slow: number; assist: 'easy' | 'normal' | 'pro'; reach?: number; blurb: string }
 
 const NATIONS = ['india', 'aus', 'eng', 'sa', 'nz', 'pak', 'sl', 'wi', 'ban', 'afg'];
 
@@ -54,10 +54,11 @@ function saveProfile(p: Profile) { try { localStorage.setItem(PROFILE_KEY, JSON.
 let PROFILE: Profile = defaultProfile(); // read by the game when it builds your XI
 const STRENGTH: Record<string, number> = { india: 1.0, aus: 1.0, eng: 0.98, sa: 0.98, pak: 0.99, nz: 0.97, sl: 0.94, wi: 0.95, afg: 0.95, ban: 0.92 };
 type Diff = 'easy' | 'normal' | 'pro';
-const DIFF: Record<Diff, { scale: number; slow: number; assist: Diff }> = {
-  easy: { scale: 1.5, slow: 1.2, assist: 'easy' },
-  normal: { scale: 1.15, slow: 1.05, assist: 'normal' },
-  pro: { scale: 0.92, slow: 1, assist: 'pro' },
+// reach: how much ground the fielders cover (lower = slower fielders, bigger gaps).
+const DIFF: Record<Diff, { scale: number; slow: number; assist: Diff; reach: number }> = {
+  easy: { scale: 1.5, slow: 1.2, assist: 'easy', reach: 0.55 },
+  normal: { scale: 1.15, slow: 1.05, assist: 'normal', reach: 0.68 },
+  pro: { scale: 0.92, slow: 1, assist: 'pro', reach: 0.8 },
 };
 /** Wickets each side: 5 in a 5-over game, 10 in a 10-over game. */
 const wicketsFor = (overs: number) => (overs >= 10 ? 10 : 5);
@@ -246,7 +247,7 @@ export default function Arcade() {
               <div><b>{profile.name || 'Your career'}</b><span>{profile.matches} played · {profile.wins} won · {profile.runs} runs · {profile.sixes} sixes · best {profile.best}{profile.titles ? ` · 🏆 ×${profile.titles}` : ''}</span></div>
             </div>
           )}
-          <div className="ar-keys"><kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> move &amp; aim <kbd>↑</kbd> power <kbd>↓</kbd> block</div>
+          <div className="ar-keys"><kbd>Space</kbd> hit <kbd>←</kbd><kbd>→</kbd> move &amp; aim <kbd>↑</kbd> power <kbd>↓</kbd> block <kbd>Shift</kbd> run</div>
         </div>
       )}
 
@@ -261,6 +262,8 @@ export default function Arcade() {
               <li><kbd>←</kbd> <kbd>→</kbd> <b>Move</b> the batsman across the crease. That is also where you hit: left side, straight or right side.</li>
               <li><kbd>↑</kbd> <b>Power</b> on / off: hit it in the air for six (you can be caught).</li>
               <li><kbd>↓</kbd> <b>Block</b> on / off: safe, but no runs.</li>
+              <li><kbd>Shift</kbd> <b>Run</b>: after you hit it (not a four or six), press Shift to push for one more run. A block plus Shift is a cheeky single. Risky if the ball didn&apos;t go far: you can be run out.</li>
+              <li><b>Timing meter</b> on the right: the marker drops from TOO EARLY to TOO LATE as the ball comes. Hit in the green for full power. With POWER on, green (and often gold) timing goes for SIX.</li>
               <li><kbd>Esc</kbd> pause. Mouse works too: click to hit.</li>
             </ul>
             <p><b>The AI captain</b> bowls at you. Before every ball it looks at where you hit, whether you are early or late, and picks the delivery and the field to get you out. Its plan shows at the top right.</p>
@@ -459,7 +462,10 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     fours: 0,
     sixes: 0,
     milestones: new Set<number>(),
+    runEligible: false, // the last ball can be run on (Shift)
+    runCall: false,     // you pressed Shift: going for an extra run
   });
+  const [runPrompt, setRunPrompt] = useState<'off' | 'ready' | 'running'>('off');
 
   const flash = useCallback((text: string, tone: string) => setToast({ text, tone, id: Math.random() }), []);
 
@@ -498,6 +504,14 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
   }
 
   // ---- input
+  const callRun = useCallback(() => {
+    const g = G.current;
+    if (g.paused || !g.runEligible || g.runCall) return;
+    g.runCall = true;
+    setRunPrompt('running');
+    flash('RUN!', 'gold');
+  }, [flash]);
+
   const hit = useCallback(() => {
     const g = G.current;
     const b = g.ball;
@@ -515,6 +529,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       const g = G.current;
       const k = e.key;
       if (k === ' ' || e.code === 'Space') { e.preventDefault(); startAudio(); hit(); return; }
+      if (k === 'Shift') { e.preventDefault(); callRun(); return; }
       if (k === 'Escape' || k === 'p' || k === 'P') { g.paused = !g.paused; setPaused(g.paused); return; }
       if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); g.dir = g.dir === 'right' ? 'straight' : 'left'; syncHud(); }
       else if (k === 'ArrowRight' || k === 'd' || k === 'D') { e.preventDefault(); g.dir = g.dir === 'left' ? 'straight' : 'right'; syncHud(); }
@@ -535,7 +550,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       const aim = aimFor(g.dir, g.kind, b.deliveryId, b.field, level.assist);
       return { angle: aim.angle, lofted: g.kind === 'loft', defend: g.kind === 'defend', timingErrMs: errMs };
     })();
-    let { state, record } = bowlBall(st, { deliveryId: b.deliveryId, field: b.field, shot, windowScale: level.scale });
+    let { state, record } = bowlBall(st, { deliveryId: b.deliveryId, field: b.field, shot, windowScale: level.scale, fieldReach: level.reach ?? 0.68, powerSix: true });
     if (state.pendingReview) state = confirmLbw(state);
     b.shot = shot; b.record = record; b.next = state;
     g.myLog.push(record);
@@ -549,6 +564,9 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       if (a <= w.perfect) flash('PERFECT', 'green'); else if (a <= w.good) flash(shot.timingErrMs < 0 ? 'GOOD · EARLY' : 'GOOD · LATE', 'gold'); else flash(shot.timingErrMs < 0 ? 'TOO EARLY' : 'TOO LATE', 'red');
     }
     const contact = shot && r.quality !== 'miss' && !r.extraType;
+    g.runCall = false;
+    g.runEligible = !!contact && !r.wicket && !r.lbw && r.runsOffBat < 4;
+    setRunPrompt(g.runEligible ? 'ready' : 'off');
     g.phase = 'shot';
     g.phaseAt = now;
     if (contact && !(r.wicket === 'bowled' || r.wicket === 'lbw')) {
@@ -586,11 +604,22 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     const youId = `${us.id}-bat0`;
     const wasYou = g.st?.strikerId === youId;
     const shortName = (g.names[g.st?.strikerId ?? ''] ?? '').split(' ').slice(-1)[0].toUpperCase();
+    // Shift: the extra run, safe or run out (riskier when the ball didn't go far)
+    let extra = 0, runOut = false;
+    if (g.runCall && g.runEligible) {
+      const base = ([0.3, 0.2, 0.3, 0.45][r.runsOffBat] ?? 0.4) * (level.assist === 'easy' ? 0.5 : level.assist === 'normal' ? 0.8 : 1);
+      const safe = Math.random() >= base;
+      const before = b.next!;
+      b.next = quickRun(before, safe);
+      if (b.next !== before) { if (safe) extra = 1; else runOut = true; }
+    }
+    g.runEligible = false; g.runCall = false; setRunPrompt('off');
     if (r.runsOffBat === 4) g.fours++;
     if (r.runsOffBat === 6) g.sixes++;
     if (wasYou) {
       if (r.extraType !== 'wide') g.me.balls++;
-      g.me.runs += r.runsOffBat;
+      g.me.runs += r.runsOffBat + extra;
+      if (runOut) g.me.out = true;
       if (r.runsOffBat === 4) g.me.fours++;
       if (r.runsOffBat === 6) g.me.sixes++;
       if (r.wicket || r.lbw?.onFieldOut) g.me.out = true;
@@ -599,6 +628,8 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     g.fieldAnim = null;
     const st = g.st;
     if (r.wicket || r.lbw?.onFieldOut) { flash(r.wicket === 'caught' ? 'CAUGHT!' : r.wicket === 'bowled' ? 'BOWLED!' : 'OUT!', 'red'); roar(0.8); g.shake = performance.now() + 400; }
+    else if (runOut) { flash('RUN OUT!', 'red'); roar(0.8); g.shake = performance.now() + 400; setComment('Went for the extra run... direct hit! Run out.'); }
+    else if (extra) { flash(`+1 QUICK RUN · ${r.runsOffBat + 1} RUN${r.runsOffBat ? 'S' : ''}`, 'gold'); setComment(r.runsOffBat ? `Pushed hard for ${r.runsOffBat + 1}. Made it!` : 'Tapped and run! A cheeky single.'); }
     else if (r.runsOffBat === 6) { flash(shortName ? `SIX! ${shortName}` : 'SIX!', 'six'); roar(1); burst(g, kitOf(us.id).accent); burst(g, '#ffd23f'); }
     else if (r.runsOffBat === 4) { flash(shortName ? `FOUR! ${shortName}` : 'FOUR!', 'four'); roar(0.7); burst(g, kitOf(us.id).shirt); }
     else if (r.extraType === 'wide') flash('WIDE +1', 'white');
@@ -707,6 +738,9 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       const inField = g.fieldAnim && now >= g.fieldAnim.start;
       if (inField) drawField(ctx, W, H, g, now, deco);
       else drawPitchView(ctx, W, H, g, now, deco);
+      const bb = g.ball;
+      if (!inField && bb && (g.phase === 'flight' || g.phase === 'runup' || (bb.pressed !== null && now < bb.pressed + 1100))) timingMeter(ctx, W, H, bb, now, level);
+      miniMap(ctx, W, H, g, now, kitOf(team.id), kitOf(us.id));
       // particles
       for (const p of g.particles) {
         p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
@@ -849,8 +883,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       ctx.fillStyle = '#f2f53a'; ctx.strokeStyle = '#7a7a10'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(ballPos.x, ballPos.y, Math.max(3, 0.05 * ballPos.s), 0, 7); ctx.fill(); ctx.stroke();
     }
-    // timing guide under the batter
-    if (b && (g.phase === 'flight' || g.phase === 'runup') && level.assist !== 'pro') timingBar(ctx, W, H, b, now, level);
+
   }
 
   // ---- drawing: top-down field when the ball is hit
@@ -949,13 +982,13 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       const q = fielderXY(id);
       let x = q.x * RB, z = -q.y * RB;
       const d = Math.hypot(ball.x - x, ball.z - z);
-      if (d < RB * 0.45 && fa.runs < 4) { const k = Math.min(1, u * 1.25) * 0.92; x += (ball.x - x) * k; z += (ball.z - z) * k; }
+      if (d < RB * 0.45 && fa.runs < 4) { const k = Math.min(1, u * 0.85) * 0.78; x += (ball.x - x) * k; z += (ball.z - z) * k; }
       const p = proj(x, z); if (!p) continue;
       const catching = fa.caught && d < 6 && u > 0.8;
       sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, catching, kitOf(team.id).trousers) });
     }
     // batters running
-    const legs = fa.runs > 0 && fa.runs < 4 ? fa.runs : 0;
+    const legs = fa.runs < 4 && !fa.caught ? fa.runs + (g.runCall ? 1 : 0) : 0;
     const k = legs ? Math.min(legs, u * legs * 1.1) : 0;
     const leg = Math.floor(k), frac = k - leg;
     const run = legs ? (leg % 2 === 0 ? frac : 1 - frac) * 19 : 0;
@@ -1019,6 +1052,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
           <span className={hud.dir === 'right' ? 'on' : ''}>RIGHT →</span>
           <button className={`pw ${hud.power ? 'on' : ''}`} onClick={() => { G.current.kind = G.current.kind === 'loft' ? 'ground' : 'loft'; syncHud(); }}>↑ POWER {hud.power ? 'ON' : 'OFF'}</button>
           <button className={`pw ${hud.block ? 'on blk' : ''}`} onClick={() => { G.current.kind = G.current.kind === 'defend' ? 'ground' : 'defend'; syncHud(); }}>↓ BLOCK</button>
+          <button className={`pw run ${runPrompt}`} onClick={callRun} disabled={runPrompt === 'off'}>⇧ SHIFT · RUN{runPrompt === 'running' ? 'NING!' : ''}</button>
         </div>
         <div className="ar-comment">{tip ? <><b>Tip:</b> {tip}</> : comment}</div>
       </div>
@@ -1160,13 +1194,95 @@ function topFig(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.fill();
 }
-function timingBar(ctx: CanvasRenderingContext2D, W: number, H: number, b: Ball, now: number, level: Level) {
+/**
+ * Timing meter on the right, like the console cricket games: a marker runs from
+ * TOO EARLY at the top to TOO LATE at the bottom as the ball comes down. Hit in
+ * the green for perfect timing (full power), gold for good. The bar beside it
+ * shows the power you got.
+ */
+function timingMeter(ctx: CanvasRenderingContext2D, W: number, H: number, b: Ball, now: number, level: Level) {
   const w = timingWindows(b.kmh, false, level.scale);
-  const span = Math.max(w.edge * 1.6, 450);
-  const bw = Math.min(360, W * 0.32), bh = 12, x0 = W / 2 - bw / 2, y0 = H * 0.865;
-  const pos = (t: number) => x0 + Math.max(0, Math.min(1, (t - (b.arrival - span)) / (2 * span))) * bw;
-  ctx.fillStyle = 'rgba(0,0,0,0.45)'; roundRect(ctx, x0 - 3, y0 - 3, bw + 6, bh + 6, 8);
-  ctx.fillStyle = 'rgba(255,210,63,0.7)'; ctx.fillRect(pos(b.arrival - w.good), y0, pos(b.arrival + w.good) - pos(b.arrival - w.good), bh);
-  ctx.fillStyle = '#3ddc84'; ctx.fillRect(pos(b.arrival - w.perfect), y0, pos(b.arrival + w.perfect) - pos(b.arrival - w.perfect), bh);
-  if (now >= b.release) { ctx.fillStyle = '#fff'; ctx.fillRect(pos(now) - 2, y0 - 5, 4, bh + 10); }
+  const span = Math.max(w.edge * 1.5, 420);
+  const mh = Math.min(330, H * 0.46), mw = 26, x0 = W - 78, y0 = H * 0.5 - mh / 2;
+  const pos = (t: number) => y0 + Math.max(0, Math.min(1, (t - (b.arrival - span)) / (2 * span))) * mh;
+  // frame
+  ctx.fillStyle = 'rgba(8,20,40,0.62)'; roundRect(ctx, x0 - 34, y0 - 30, mw + 76, mh + 60, 12);
+  // zones: red, gold, green
+  const grad = ctx.createLinearGradient(0, y0, 0, y0 + mh);
+  grad.addColorStop(0, '#ff4d4d'); grad.addColorStop(1, '#ff4d4d');
+  ctx.fillStyle = grad; ctx.fillRect(x0, y0, mw, mh);
+  ctx.fillStyle = '#ffc53d'; ctx.fillRect(x0, pos(b.arrival - w.good), mw, pos(b.arrival + w.good) - pos(b.arrival - w.good));
+  ctx.fillStyle = '#3ddc84'; ctx.fillRect(x0, pos(b.arrival - w.perfect), mw, pos(b.arrival + w.perfect) - pos(b.arrival - w.perfect));
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, mw, mh);
+  // labels
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = '900 11px Arial';
+  ctx.fillText('TOO EARLY', x0 + mw / 2 + 4, y0 - 12);
+  ctx.fillText('TOO LATE', x0 + mw / 2 + 4, y0 + mh + 20);
+  ctx.save(); ctx.translate(x0 - 14, pos(b.arrival)); ctx.rotate(-Math.PI / 2); ctx.fillStyle = '#3ddc84'; ctx.font = '900 10px Arial'; ctx.fillText('PERFECT', 0, 4); ctx.restore();
+  // marker: moves while the ball comes, freezes where you pressed
+  const t = b.pressed ?? (now >= b.release ? now : null);
+  if (t !== null) {
+    const y = pos(t);
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0b1830'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x0 - 8, y - 7); ctx.lineTo(x0 + 1, y); ctx.lineTo(x0 - 8, y + 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillRect(x0 - 2, y - 2, mw + 4, 4); ctx.strokeRect(x0 - 2, y - 2, mw + 4, 4);
+  }
+  // power gauge
+  const gx = x0 + mw + 10, gw = 10;
+  ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(gx, y0, gw, mh);
+  if (b.pressed !== null) {
+    const err = Math.abs(b.pressed - b.arrival);
+    const p = err <= w.perfect ? 1 : err <= w.good ? 0.72 : err <= w.edge ? 0.35 : 0;
+    const k = Math.min(1, (now - b.pressed) / 260) * p;
+    ctx.fillStyle = p >= 1 ? '#3ddc84' : p > 0.5 ? '#ffc53d' : '#ff4d4d';
+    ctx.fillRect(gx, y0 + mh * (1 - k), gw, mh * k);
+    ctx.fillStyle = '#fff'; ctx.font = '900 10px Arial'; ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(k * 100)}%`, gx + gw / 2, y0 + mh * (1 - k) - 6);
+  }
+  ctx.save(); ctx.translate(gx + gw + 9, y0 + mh / 2); ctx.rotate(Math.PI / 2); ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.font = '900 9px Arial'; ctx.textAlign = 'center'; ctx.fillText('POWER', 0, 0); ctx.restore();
+}
+
+/** Small round map, bottom left: the field, the fielders and where the ball goes. */
+function miniMap(ctx: CanvasRenderingContext2D, W: number, H: number, g: { ball: Ball | null; fieldAnim: null | { start: number; dur: number; angle: number; dist: number; caught: boolean; runs: number; fielder?: { x: number; y: number } } }, now: number, bowlKit: Kit, batKit: Kit) {
+  const R = Math.min(70, H * 0.1), cx = 24 + R, cy = H - 64 - R;
+  ctx.save();
+  ctx.fillStyle = 'rgba(8,20,40,0.55)'; ctx.beginPath(); ctx.arc(cx, cy, R + 8, 0, 7); ctx.fill();
+  ctx.fillStyle = '#4ea83a'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(cx, cy, R * 0.5, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = '#d9c28a'; ctx.fillRect(cx - R * 0.04, cy - R * 0.16, R * 0.08, R * 0.24);
+  const XY = (x: number, y: number) => ({ x: cx + x * R, y: cy + y * R });
+  // ball
+  let ball: { x: number; y: number } | null = null;
+  const fa = g.fieldAnim;
+  if (fa && now >= fa.start) {
+    const u = Math.min(1, (now - fa.start) / fa.dur);
+    const a = (fa.angle * Math.PI) / 180;
+    const end = fa.caught && fa.fielder ? fa.fielder : { x: Math.sin(a) * Math.min(1.08, fa.dist), y: -Math.cos(a) * Math.min(1.08, fa.dist) };
+    const e = fa.runs >= 4 || fa.caught ? u : 1 - (1 - u) * (1 - u);
+    ball = { x: end.x * e, y: 0.05 + (end.y - 0.05) * e };
+  }
+  // fielders
+  for (const id of g.ball?.field ?? []) {
+    let q = fieldDot(id);
+    if (ball && fa && fa.runs < 4) { const d = Math.hypot(ball.x - q.x, ball.y - q.y); if (d < 0.45) { const k = Math.min(1, ((now - fa.start) / fa.dur) * 0.85) * 0.78; q = { x: q.x + (ball.x - q.x) * k, y: q.y + (ball.y - q.y) * k }; } }
+    const p = XY(q.x, q.y);
+    ctx.fillStyle = bowlKit.shirt; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 3.6, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  const bat = XY(0, 0.06);
+  ctx.fillStyle = batKit.shirt; ctx.strokeStyle = batKit.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bat.x, bat.y, 4, 0, 7); ctx.fill(); ctx.stroke();
+  if (ball) { const p = XY(ball.x, ball.y); ctx.fillStyle = '#fff36b'; ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x, p.y, 3.2, 0, 7); ctx.fill(); ctx.stroke(); }
+  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.font = '900 9px Arial'; ctx.textAlign = 'center';
+  ctx.fillText('FIELD', cx, cy - R - 12);
+  ctx.restore();
+}
+function fieldDot(id: string): { x: number; y: number } {
+  if (id === 'keeper') return { x: 0, y: 0.12 };
+  const p = FIELD_POSITIONS.find((f) => f.id === id);
+  if (!p) return { x: 0.3, y: -0.5 };
+  const r = p.deep ? 0.9 : 0.42;
+  const a = (p.angle * Math.PI) / 180;
+  return { x: Math.sin(a) * r, y: -Math.cos(a) * r };
 }
