@@ -1,0 +1,90 @@
+/* ===== Captain's Call: Beach Blast (2D arcade, laptop first) ===== */
+.ar { position: fixed; inset: 0; overflow: hidden; color: #fff; font-family: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif; background: #0b4f78; user-select: none; -webkit-user-select: none; }
+.ar kbd { display: inline-block; min-width: 26px; padding: 2px 7px; margin: 0 2px; border-radius: 6px; background: #fff; color: #0d2b3e; font: 800 13px/1.4 'Trebuchet MS', sans-serif; box-shadow: 0 3px 0 #9ab; text-align: center; }
+.ar-bg { position: absolute; inset: 0; }
+.ar-bg i { position: absolute; left: 0; right: 0; display: block; }
+.ar-bg .sky { top: 0; height: 56%; background: linear-gradient(180deg, #2a7fd4, #9fdcfb 80%, #e6f7ff); }
+.ar-bg .sun { top: 8%; left: 72%; right: auto; width: 140px; height: 140px; border-radius: 50%; background: radial-gradient(circle, #fff7c9, #ffe27a 55%, rgba(255,226,122,0) 70%); }
+.ar-bg .sea { top: 56%; height: 14%; background: linear-gradient(180deg, #0f6e9e, #2bb3c9); }
+.ar-bg .wave { top: 69%; height: 2%; background: repeating-linear-gradient(90deg, rgba(255,255,255,0.85) 0 40px, rgba(255,255,255,0) 40px 80px); animation: ar-wave 6s linear infinite; }
+@keyframes ar-wave { to { background-position: 80px 0; } }
+.ar-bg .sand { top: 70%; bottom: 0; background: linear-gradient(180deg, #f4dfaa, #e7c98a); }
+.ar-center { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; text-align: center; overflow-y: auto; }
+.ar-logo { display: flex; flex-direction: column; align-items: center; transform: rotate(-3deg); filter: drop-shadow(0 8px 14px rgba(0,0,0,0.35)); }
+.ar-logo span { font: 900 clamp(20px, 2.6vw, 30px)/1 'Arial Black', sans-serif; letter-spacing: 0.18em; color: #fff; }
+.ar-logo b { font: 900 clamp(60px, 9vw, 120px)/0.9 'Arial Black', 'Impact', sans-serif; color: #ffd23f; -webkit-text-stroke: 3px #fff; text-shadow: 0 6px 0 #e2621b, 0 12px 0 rgba(0,0,0,0.18); letter-spacing: 0.02em; }
+.ar-tag { font-size: 20px; font-weight: 700; text-shadow: 0 2px 6px rgba(0,0,0,0.5); }
+.ar-btn { display: inline-flex; align-items: center; gap: 10px; min-width: 220px; justify-content: center; min-height: 52px; padding: 0 24px; border: 3px solid #fff; border-radius: 16px; background: linear-gradient(180deg, #34b6ff, #1477d6); color: #fff; font: 900 20px 'Trebuchet MS', sans-serif; letter-spacing: 0.06em; box-shadow: 0 5px 0 #0c4f91, 0 8px 18px rgba(0,0,0,0.3); cursor: pointer; }
+.ar-btn small { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.25); }
+.ar-btn.big { min-height: 64px; font-size: 26px; background: linear-gradient(180deg, #ffd45a, #ff9f1c); color: #3a1d00; box-shadow: 0 6px 0 #c4640c, 0 10px 22px rgba(0,0,0,0.3); }
+.ar-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #0c4f91; }
+.ar-btn:focus-visible { outline: 3px solid #ffd23f; outline-offset: 3px; }
+.ar-keys { font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
+.ar-h { font: 900 34px 'Arial Black', sans-serif; text-shadow: 0 3px 0 #0c4f91; }
+.ar-levels { display: grid; grid-template-columns: repeat(5, minmax(150px, 210px)); gap: 14px; }
+@media (max-width: 1000px) { .ar-levels { grid-template-columns: repeat(2, minmax(150px, 1fr)); } }
+.ar-level { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 12px 14px; border-radius: 18px; border: 3px solid #fff; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(225,242,255,0.95)); color: #0d2b3e; box-shadow: 0 6px 0 rgba(0,0,0,0.2); cursor: pointer; text-align: center; }
+.ar-level:hover { transform: translateY(-3px); }
+.ar-level .num { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: var(--tc); color: #fff; font: 900 22px 'Arial Black', sans-serif; border: 3px solid #fff; box-shadow: 0 3px 0 rgba(0,0,0,0.2); }
+.ar-level b { font-size: 17px; }
+.ar-level .need { font-size: 13px; font-weight: 800; color: #1477d6; }
+.ar-level small { font-size: 12px; color: #456; min-height: 32px; }
+.ar-level .stars i { font-style: normal; font-size: 22px; color: #c9d6df; }
+.ar-level .stars i.on { color: #ffb800; }
+.ar-level .best { position: absolute; top: 8px; right: 10px; font-size: 11px; font-weight: 800; color: #456; }
+.ar-level.locked { opacity: 0.55; cursor: not-allowed; filter: grayscale(0.6); }
+.ar-panel { max-width: 620px; padding: 24px 28px; border-radius: 22px; border: 4px solid #fff; background: rgba(9, 58, 94, 0.88); text-align: left; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.35); }
+.ar-panel h2 { font: 900 28px 'Arial Black', sans-serif; color: #ffd23f; }
+.ar-panel ul { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 8px; }
+.ar-panel.result { text-align: center; align-items: center; min-width: 420px; }
+.ar-panel.result h1 { font: 900 56px 'Arial Black', sans-serif; margin: 0; }
+.ar-panel.result h1.win { color: #ffd23f; text-shadow: 0 4px 0 #e2621b; }
+.ar-panel.result h1.lose { color: #ff8a8a; }
+.ar-panel .big { font-size: 26px; font-weight: 900; }
+.ar-panel .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.ar-stars i { font-style: normal; font-size: 48px; color: rgba(255,255,255,0.25); }
+.ar-stars i.on { color: #ffd23f; text-shadow: 0 3px 0 #e2621b; }
+
+/* in game */
+.ar.game { cursor: crosshair; background: #79b443; }
+.ar-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ar-hud { position: absolute; top: 12px; left: 12px; right: 70px; display: flex; align-items: flex-start; gap: 14px; pointer-events: none; }
+.ar-score { display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; border-radius: 16px; background: rgba(9, 40, 70, 0.82); border: 2px solid rgba(255,255,255,0.8); }
+.ar-score .team { padding: 6px 10px; border-radius: 10px; font: 900 16px 'Arial Black', sans-serif; text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
+.ar-score .runs { font: 900 34px/1 'Arial Black', sans-serif; }
+.ar-score .runs small { font-size: 20px; color: #cfe; }
+.ar-score .need { font-size: 15px; max-width: 150px; line-height: 1.2; }
+.ar-score .need b { color: #ffd23f; font-size: 18px; }
+.ar-score .lives { display: flex; gap: 4px; }
+.ar-score .lives i { width: 12px; height: 26px; border-radius: 3px; background: rgba(255,255,255,0.2); }
+.ar-score .lives i.on { background: linear-gradient(180deg, #ffe39a, #d9a441); box-shadow: 0 0 6px rgba(255,210,63,0.6); }
+.ar-level-tag { margin-top: 6px; padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,0.4); font-weight: 800; font-size: 14px; }
+.ar-ai { margin-left: auto; max-width: 360px; padding: 10px 14px; border-radius: 16px 16px 4px 16px; background: rgba(255,255,255,0.95); color: #0d2b3e; box-shadow: 0 6px 18px rgba(0,0,0,0.25); animation: ar-pop 0.3s both; }
+.ar-ai .who { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ar-ai .face { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 900 12px 'Arial Black', sans-serif; border: 2px solid #fff; box-shadow: 0 0 0 2px #0d2b3e22; }
+.ar-ai em { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 6px; background: #e2e8ee; color: #456; }
+.ar-ai em.ai { background: #1477d6; color: #fff; }
+.ar-ai p { margin: 4px 0 0; font-size: 14px; line-height: 1.35; }
+@keyframes ar-pop { from { transform: scale(0.9); opacity: 0; } }
+.ar-bottom { position: absolute; left: 12px; right: 12px; bottom: 10px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 12px; pointer-events: none; }
+.ar-batter { justify-self: start; padding: 6px 12px; border-radius: 999px; background: rgba(9, 40, 70, 0.75); font-size: 14px; }
+.ar-batter .fh { margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #e02424; font-weight: 900; }
+.ar-mode { display: flex; gap: 6px; align-items: center; margin-bottom: 26px; pointer-events: auto; }
+.ar-mode span { padding: 6px 10px; border-radius: 10px; background: rgba(0,0,0,0.35); font-weight: 800; font-size: 13px; color: rgba(255,255,255,0.7); }
+.ar-mode span.on { background: #1477d6; color: #fff; box-shadow: 0 0 0 2px #fff; }
+.ar-mode .pw { padding: 6px 10px; border-radius: 10px; border: 2px solid rgba(255,255,255,0.6); background: rgba(0,0,0,0.35); color: #fff; font: 800 13px 'Trebuchet MS', sans-serif; cursor: pointer; }
+.ar-mode .pw.on { background: #ff9f1c; border-color: #fff; color: #3a1d00; }
+.ar-mode .pw.on.blk { background: #3ddc84; color: #063; }
+.ar-comment { justify-self: end; max-width: 360px; padding: 8px 12px; border-radius: 12px; background: rgba(9, 40, 70, 0.75); font-size: 14px; text-align: right; }
+.ar-comment b { color: #ffd23f; }
+.ar-toast { position: absolute; left: 50%; top: 24%; transform: translate(-50%, -50%); font: 900 clamp(40px, 6vw, 84px) 'Arial Black', 'Impact', sans-serif; color: #fff; -webkit-text-stroke: 3px #0d2b3e; text-shadow: 0 6px 0 rgba(0,0,0,0.25); pointer-events: none; animation: ar-toast 1.2s ease both; white-space: nowrap; }
+.ar-toast.green { color: #3ddc84; font-size: clamp(30px, 4vw, 56px); }
+.ar-toast.gold { color: #ffd23f; font-size: clamp(28px, 3.6vw, 50px); }
+.ar-toast.red { color: #ff5a4f; }
+.ar-toast.white { color: #fff; font-size: clamp(26px, 3.4vw, 46px); }
+.ar-toast.six { color: #ffd23f; font-size: clamp(70px, 11vw, 150px); }
+.ar-toast.four { color: #2bd4ff; font-size: clamp(60px, 9vw, 130px); }
+@keyframes ar-toast { 0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0; } 15% { transform: translate(-50%, -50%) scale(1.15); opacity: 1; } 30% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { transform: translate(-50%, -70%) scale(1); opacity: 0; } }
+.ar-pause { position: absolute; top: 12px; right: 12px; width: 48px; height: 48px; border-radius: 50%; border: 3px solid #fff; background: rgba(9, 40, 70, 0.8); color: #fff; font: 900 16px 'Arial Black', sans-serif; cursor: pointer; }
+.ar-over { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 20, 40, 0.5); }
+.ar-over .ar-panel { align-items: center; text-align: center; }

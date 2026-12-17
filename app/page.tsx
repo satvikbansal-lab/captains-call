@@ -1,5 +1,5 @@
-import BeachApp from '@/components/beach/BeachApp';
+import Arcade from '@/components/arcade/Arcade';
 
 export default function Page() {
-  return <BeachApp />;
+  return <Arcade />;
 }
