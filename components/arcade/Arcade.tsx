@@ -54,12 +54,20 @@ function saveProfile(p: Profile) { try { localStorage.setItem(PROFILE_KEY, JSON.
 let PROFILE: Profile = defaultProfile(); // read by the game when it builds your XI
 const STRENGTH: Record<string, number> = { india: 1.0, aus: 1.0, eng: 0.98, sa: 0.98, pak: 0.99, nz: 0.97, sl: 0.94, wi: 0.95, afg: 0.95, ban: 0.92 };
 type Diff = 'easy' | 'normal' | 'pro';
-// reach: how much ground the fielders cover (lower = slower fielders, bigger gaps).
 const DIFF: Record<Diff, { scale: number; slow: number; assist: Diff; reach: number }> = {
-  easy: { scale: 1.5, slow: 1.2, assist: 'easy', reach: 0.55 },
-  normal: { scale: 1.15, slow: 1.05, assist: 'normal', reach: 0.68 },
-  pro: { scale: 0.92, slow: 1, assist: 'pro', reach: 0.8 },
+  easy: { scale: 1.5, slow: 1.2, assist: 'easy', reach: 1 },
+  normal: { scale: 1.15, slow: 1.05, assist: 'normal', reach: 1 },
+  pro: { scale: 0.92, slow: 1, assist: 'pro', reach: 1 },
 };
+/**
+ * How far each fielder has moved toward the ball (0..1) at time u of the shot.
+ * rank 0 = the nearest fielder: sprints to it. rank 1 backs up. Everyone else takes a few steps.
+ */
+function chaseK(rank: number, u: number, boundary: boolean): number {
+  if (rank === 0) return Math.min(1, u * 1.25) * (boundary ? 0.8 : 0.96);
+  if (rank === 1) return Math.min(1, u * 1.1) * (boundary ? 0.35 : 0.55);
+  return Math.min(1, u * 1.5) * 0.12;
+}
 /** Wickets each side: 5 in a 5-over game, 10 in a 10-over game. */
 const wicketsFor = (overs: number) => (overs >= 10 ? 10 : 5);
 /** Real rule: a bowler bowls at most a fifth of the overs. */
@@ -550,7 +558,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
       const aim = aimFor(g.dir, g.kind, b.deliveryId, b.field, level.assist);
       return { angle: aim.angle, lofted: g.kind === 'loft', defend: g.kind === 'defend', timingErrMs: errMs };
     })();
-    let { state, record } = bowlBall(st, { deliveryId: b.deliveryId, field: b.field, shot, windowScale: level.scale, fieldReach: level.reach ?? 0.68, powerSix: true });
+    let { state, record } = bowlBall(st, { deliveryId: b.deliveryId, field: b.field, shot, windowScale: level.scale, fieldReach: level.reach ?? 1, powerSix: true });
     if (state.pendingReview) state = confirmLbw(state);
     b.shot = shot; b.record = record; b.next = state;
     g.myLog.push(record);
@@ -809,15 +817,21 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     // fielders in front of the batter
     const b = g.ball;
     const field = b?.field ?? [];
-    const figs: { x: number; dz: number; kind: string }[] = [];
+    const figs: { x: number; dz: number; kind: string; run: number }[] = [];
+    // fielders walk in as the bowler runs up, then stay on their toes
+    const walk = b && g.phase === 'runup' ? Math.min(1, (now - b.t0) / RUNUP) : b && (g.phase === 'flight' || g.phase === 'shot') ? 1 : 0;
+    let fi = 0;
     for (const id of field) {
       const pos = FIELD_POSITIONS.find((x) => x.id === id); if (!pos) continue;
-      const r = pos.deep ? 58 : 24;
+      fi++;
+      const r = (pos.deep ? 58 : 24) - walk * (pos.deep ? 4 : 2.2);
       const a = (pos.angle * Math.PI) / 180;
-      const dz = C + Math.cos(a) * r, x = Math.sin(a) * r;
-      if (dz > 2) figs.push({ x, dz, kind: 'f' });
+      const sway = Math.sin(now / 900 + fi * 1.7) * 0.25;
+      const dz = C + Math.cos(a) * r, x = Math.sin(a) * r + sway;
+      const walking = b && g.phase === 'runup';
+      if (dz > 2) figs.push({ x, dz, kind: 'f', run: walking ? now / 110 + fi : -1 });
     }
-    figs.push({ x: 1.6, dz: C + 21.5, kind: 'ump' });
+    figs.push({ x: 1.6, dz: C + 21.5, kind: 'ump', run: -1 });
     figs.sort((a, c) => c.dz - a.dz);
     // far stumps
     stumps(ctx, P(0, C + 20.12), false, 0);
@@ -831,7 +845,7 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     for (const fg of figs) {
       const p = P(fg.x, fg.dz);
       if (fg.kind === 'ump') person(ctx, p.x, p.y, p.s, '#f2f2f2', false, '#222');
-      else person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, false, kitOf(team.id).trousers);
+      else person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, false, kitOf(team.id).trousers, fg.run);
     }
     const bp = P(0.45, bowlerDz, 0);
     bowlerFig(ctx, bp.x, bp.y - bob * bp.s, bp.s, kitOf(team.id).shirt, kitOf(team.id).trousers, arm);
@@ -978,15 +992,20 @@ function Game({ level, onQuit, onEnd }: { level: Level; onQuit: () => void; onEn
     }
     // fielders: the nearest one runs to the ball
     const field = g.ball?.field ?? [];
-    for (const id of field) {
-      const q = fielderXY(id);
-      let x = q.x * RB, z = -q.y * RB;
-      const d = Math.hypot(ball.x - x, ball.z - z);
-      if (d < RB * 0.45 && fa.runs < 4) { const k = Math.min(1, u * 0.85) * 0.78; x += (ball.x - x) * k; z += (ball.z - z) * k; }
-      const p = proj(x, z); if (!p) continue;
-      const catching = fa.caught && d < 6 && u > 0.8;
-      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, catching, kitOf(team.id).trousers) });
-    }
+    const homes = field.map((id) => { const q = fielderXY(id); return { id, x: q.x * RB, z: -q.y * RB }; });
+    const ranked = homes.map((h, i) => ({ i, d: Math.hypot(end.x - h.x, end.z - h.z) })).sort((p1, p2) => p1.d - p2.d);
+    const rankOf = new Map(ranked.map((r, k) => [r.i, k]));
+    homes.forEach((h, i) => {
+      const rank = rankOf.get(i) ?? 9;
+      const k = fa.caught ? (rank === 0 ? Math.min(1, u * 1.2) : chaseK(2, u, false)) : chaseK(rank, u, fa.runs >= 4);
+      // chase where the ball is going, not where it was
+      const tx = fa.caught ? end.x : rank === 0 ? end.x : ball.x, tz = fa.caught ? end.z : rank === 0 ? end.z : ball.z;
+      const x = h.x + (tx - h.x) * k, z = h.z + (tz - h.z) * k;
+      const p = proj(x, z); if (!p) return;
+      const moving = u < 0.95 && (rank <= 1 || u < 0.5);
+      const catching = fa.caught && rank === 0 && u > 0.8;
+      sprites.push({ rz: p.rz, draw: () => person(ctx, p.x, p.y, p.s, kitOf(team.id).shirt, catching, kitOf(team.id).trousers, moving && !catching ? now / (rank === 0 ? 70 : 110) + i : -1) });
+    });
     // batters running
     const legs = fa.runs < 4 && !fa.caught ? fa.runs + (g.runCall ? 1 : 0) : 0;
     const k = legs ? Math.min(legs, u * legs * 1.1) : 0;
@@ -1110,9 +1129,17 @@ function umbrella(ctx: CanvasRenderingContext2D, x: number, y: number, s: number
   ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 2.2 * s); ctx.stroke();
   ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(x - 1.4 * s, y - 1.9 * s); ctx.quadraticCurveTo(x, y - 3.1 * s, x + 1.4 * s, y - 1.9 * s); ctx.fill();
 }
-function person(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, shirt: string, cheer: boolean, legs = '#2b3a55') {
+function person(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, shirt: string, cheer: boolean, legs = '#2b3a55', run = -1) {
   ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.beginPath(); ctx.ellipse(x, y, 0.35 * s, 0.1 * s, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = legs; ctx.fillRect(x - 0.18 * s, y - 0.85 * s, 0.14 * s, 0.85 * s); ctx.fillRect(x + 0.04 * s, y - 0.85 * s, 0.14 * s, 0.85 * s);
+  if (run >= 0) {
+    // running: legs scissor, body bobs and leans
+    const sw = Math.sin(run) * 0.32 * s, bobY = Math.abs(Math.cos(run)) * 0.08 * s;
+    y -= bobY;
+    ctx.strokeStyle = legs; ctx.lineWidth = Math.max(2, 0.14 * s); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x - 0.06 * s, y - 0.85 * s); ctx.lineTo(x - 0.06 * s + sw, y); ctx.moveTo(x + 0.06 * s, y - 0.85 * s); ctx.lineTo(x + 0.06 * s - sw, y); ctx.stroke();
+    ctx.strokeStyle = shirt; ctx.lineWidth = Math.max(1.5, 0.1 * s);
+    ctx.beginPath(); ctx.moveTo(x - 0.22 * s, y - 1.4 * s); ctx.lineTo(x - 0.22 * s - sw * 0.7, y - 1.0 * s); ctx.moveTo(x + 0.22 * s, y - 1.4 * s); ctx.lineTo(x + 0.22 * s + sw * 0.7, y - 1.0 * s); ctx.stroke();
+  } else { ctx.fillStyle = legs; ctx.fillRect(x - 0.18 * s, y - 0.85 * s, 0.14 * s, 0.85 * s); ctx.fillRect(x + 0.04 * s, y - 0.85 * s, 0.14 * s, 0.85 * s); }
   ctx.fillStyle = shirt; roundRect(ctx, x - 0.25 * s, y - 1.5 * s, 0.5 * s, 0.7 * s, 0.1 * s);
   if (cheer) { ctx.strokeStyle = shirt; ctx.lineWidth = Math.max(1, 0.1 * s); ctx.beginPath(); ctx.moveTo(x - 0.2 * s, y - 1.4 * s); ctx.lineTo(x - 0.35 * s, y - 1.9 * s); ctx.moveTo(x + 0.2 * s, y - 1.4 * s); ctx.lineTo(x + 0.35 * s, y - 1.9 * s); ctx.stroke(); }
   ctx.fillStyle = '#c68642'; ctx.beginPath(); ctx.arc(x, y - 1.68 * s, 0.17 * s, 0, 7); ctx.fill();
@@ -1264,9 +1291,18 @@ function miniMap(ctx: CanvasRenderingContext2D, W: number, H: number, g: { ball:
     ball = { x: end.x * e, y: 0.05 + (end.y - 0.05) * e };
   }
   // fielders
-  for (const id of g.ball?.field ?? []) {
-    let q = fieldDot(id);
-    if (ball && fa && fa.runs < 4) { const d = Math.hypot(ball.x - q.x, ball.y - q.y); if (d < 0.45) { const k = Math.min(1, ((now - fa.start) / fa.dur) * 0.85) * 0.78; q = { x: q.x + (ball.x - q.x) * k, y: q.y + (ball.y - q.y) * k }; } }
+  const homes = (g.ball?.field ?? []).map((id) => fieldDot(id));
+  let endPt: { x: number; y: number } | null = null;
+  if (fa) { const a = (fa.angle * Math.PI) / 180; endPt = fa.caught && fa.fielder ? fa.fielder : { x: Math.sin(a) * fa.dist, y: -Math.cos(a) * fa.dist }; }
+  const order = endPt ? homes.map((h, i) => ({ i, d: Math.hypot(endPt!.x - h.x, endPt!.y - h.y) })).sort((p1, p2) => p1.d - p2.d).map((r) => r.i) : [];
+  for (let i = 0; i < homes.length; i++) {
+    let q = homes[i];
+    if (ball && fa && endPt && now >= fa.start) {
+      const u = Math.min(1, (now - fa.start) / fa.dur), rank = order.indexOf(i);
+      const k = fa.caught ? (rank === 0 ? Math.min(1, u * 1.2) : chaseK(2, u, false)) : chaseK(rank, u, fa.runs >= 4);
+      const t = rank === 0 || fa.caught ? endPt : ball;
+      q = { x: q.x + (t.x - q.x) * k, y: q.y + (t.y - q.y) * k };
+    }
     const p = XY(q.x, q.y);
     ctx.fillStyle = bowlKit.shirt; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(p.x, p.y, 3.6, 0, 7); ctx.fill(); ctx.stroke();
