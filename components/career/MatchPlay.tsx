@@ -21,6 +21,7 @@ import { fetchCoachPlan, fetchUmpire } from '@/lib/client/api';
 import { batCrack, padThud, roar, say, startAudio, stumpsHit, VOICES } from '@/lib/client/audio';
 import type { CricketWorld } from '@/lib/three/world';
 import { effectChips } from './EventScene';
+import { BowlerBar, Crab, Radar, ScoreBox, ShotControls } from '@/components/beach/BeachHud';
 
 // A full T20 match in the 3D stadium. You bat with four big buttons and HIT, you
 // bowl by picking type, line and length, and the other balls are simulated by the
@@ -108,6 +109,10 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
   const [umpire, setUmpire] = useState<string | null>(null);
   const [coachNote, setCoachNote] = useState<{ text: string; source: 'ai' | 'rules' } | null>(null);
   const sledgedRef = useRef(false);
+  const beach = theme === 'beach';
+  const [fieldNow, setFieldNow] = useState<Field | null>(null);
+  const [crab, setCrab] = useState<number | null>(null);
+  const [intro, setIntro] = useState(false);
   const skipRef = useRef(false);
   const before = useRef({ reputation: s.reputation, confidence: s.confidence, money: s.money });
   const venue = venueById(spec.venueId);
@@ -144,6 +149,12 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
       }
       worldRef.current = world;
       world.setTimeOfDay(venue.time);
+      if (theme === 'beach' && !resume) {
+        // A slow fly-over of the ground before the first ball.
+        world.setMenu(true);
+        setIntro(true);
+        window.setTimeout(() => { if (worldRef.current) worldRef.current.setMenu(false); setIntro(false); }, 4200);
+      }
       const fit = () => {
         const r = wrapRef.current?.getBoundingClientRect();
         if (r) world?.resize(Math.max(1, r.width), Math.max(1, r.height));
@@ -192,6 +203,12 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
     commitSession(sess);
     setP('idle');
   }
+
+  // Beach Edition: the toss happened on its own screen, so start once the fly-over ends.
+  useEffect(() => {
+    if (!session && spec.batFirst && ready && !intro && phase === 'toss') startMatch(spec.batFirst === 'us');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, intro, phase, session]);
 
   // ---------- The driver: what happens next ----------
   useEffect(() => {
@@ -307,6 +324,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
     world?.settle();
     world?.setBowler(bowler.name);
     world?.setField(field);
+    setFieldNow(field);
     const r = showTip ? recommend(deliveryId, field) : null;
     setRec(r ? { dir: r.dir, kind: r.kind } : null);
     setHint(null);
@@ -370,7 +388,11 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
     const r = record.result;
     const world = worldRef.current;
     const delay = Math.max(0, (live.current?.arrival ?? performance.now()) - performance.now());
-    later(() => setBanner(bannerFor(record)), delay);
+    later(() => {
+      const bn = bannerFor(record);
+      if (beach && (r.runsOffBat === 4 || r.runsOffBat === 6) && !r.extraType) { setCrab(r.runsOffBat); later(() => setCrab(null), 2600); }
+      else setBanner(bn);
+    }, delay);
     const bowlerFirst = short(record.bowlerId);
     if (r.extraType === 'wide') later(() => say('Wide ball.', VOICES.umpire), delay + 200);
     else if (r.extraType === 'no-ball') later(() => say('No ball! Free hit.', VOICES.umpire), delay + 200);
@@ -464,6 +486,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
     const { state, record } = bowlBall(st, { deliveryId: d, field, shot });
     const world = worldRef.current;
     world?.setField(field);
+    setFieldNow(field);
     const t = world ? world.startDelivery(d, bowler.kmh) : { release: performance.now() + 1500, arrival: performance.now() + 2400 };
     live.current = { st, deliveryId: d, field, kmh: bowler.kmh, release: t.release, arrival: t.arrival, w: timingWindows(bowler.kmh), ws: 1, done: true };
     setP('bowl-live');
@@ -551,9 +574,19 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
       {glFailed && <div className="cc-center" style={{ background: 'radial-gradient(100% 70% at 50% 30%, #145233, #07090b)' }}><p className="dim">3D graphics are not available on this device. The match still works.</p></div>}
       {!ready && <div className="cc-center"><div><div className="cc-spinner" /><p className="dim">Loading players and stadium…</p></div></div>}
 
-      <div className="mx-exit"><button className="cc-back" style={{ position: 'static' }} onClick={() => { const p = phaseRef.current; if (p === 'paused') setP(session ? 'idle' : 'toss'); else if (p !== 'bat-live' && p !== 'bowl-live') setP('paused'); }}>{phase === 'paused' ? 'Resume' : 'Pause'}</button></div>
+      <div className={beach ? 'bx-pause' : 'mx-exit'}><button className="cc-back" style={{ position: 'static' }} onClick={() => { const p = phaseRef.current; if (p === 'paused') setP(session ? 'idle' : 'toss'); else if (p !== 'bat-live' && p !== 'bowl-live') setP('paused'); }}>{phase === 'paused' ? 'Resume' : 'Pause'}</button></div>
 
-      {st && (
+      {st && beach && (
+        <>
+          <ScoreBox short={batTeam.short} colour={batTeam.colours.primary} st={st} wkts={(inningsNo > 2 ? 2 : 10) - st.wicketsInHand} names={names} thisOver={thisOver} />
+          <Radar field={fieldNow} />
+          {bowlerId && (phase === 'wait' || phase === 'bat-live' || phase === 'bowl-setup' || phase === 'bowl-live') && <BowlerBar bowler={names[bowlerId] ?? ''} batter={names[st.strikerId] ?? ''} />}
+          {st.freeHit && <div className="bx-free">FREE HIT</div>}
+        </>
+      )}
+      {crab !== null && <Crab runs={crab} />}
+      {intro && <div className="bx-intro"><h3>{spec.competition}</h3><h1>{venue.name}</h1><p>{us.nation} v {them.nation}</p></div>}
+      {st && !beach && (
         <>
           <div className="scorebug" style={{ ['--team' as string]: batTeam.colours.primary }}>
             <div className="sb-team">{batTeam.short}</div>
@@ -594,8 +627,17 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
         </div>
       )}
 
+      {/* Batting controls: Beach Edition (tap anywhere to play the shot) */}
+      {beach && st && (phase === 'wait' || phase === 'bat-live') && (
+        <>
+          <button className="bx-tap" aria-label="Play the shot (tap anywhere or press Space)" onPointerDown={(e) => { e.preventDefault(); hit(); }} />
+          <ShotControls dir={dir} kind={kind} setDir={setDir} setKind={setKind} live={phase === 'bat-live'} rec={rec} />
+          {phase === 'bat-live' && <div className="bx-taphint">Tap the screen to hit</div>}
+        </>
+      )}
+
       {/* Batting controls */}
-      {st && (phase === 'wait' || phase === 'bat-live' || (phase === 'anim' && battingSide === 'us' && session?.setup && (playerControlsAll(session) || live.current?.st.strikerId === ME))) && (
+      {!beach && st && (phase === 'wait' || phase === 'bat-live' || (phase === 'anim' && battingSide === 'us' && session?.setup && (playerControlsAll(session) || live.current?.st.strikerId === ME))) && (
         <div className="pad">
           <div>
             <div className="pad-left">
@@ -651,7 +693,7 @@ export default function MatchPlay({ spec, resume, onExit, onFinished, theme = 's
       {phase === 'wait' && <div className="mx-hint" style={{ background: 'rgba(0,0,0,0.7)' }}>{bowlerId ? names[bowlerId] : 'The bowler'} is running in…</div>}
 
       {/* Overlays */}
-      {phase === 'toss' && (
+      {phase === 'toss' && !spec.batFirst && (
         <div className="mx-overlay">
           <div className="mx-card cc-panel">
             <h3>{spec.competition} · {venue.name}</h3>

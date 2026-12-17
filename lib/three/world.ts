@@ -6,7 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { DELIVERIES, flightTimeMs } from '@/lib/engine/deliveries';
 import { POSITION_BY_ID } from '@/lib/engine/field';
 import type { BallRecord, DeliveryId, Field, FieldPositionId, ShotInput } from '@/lib/engine/types';
-import { buildBeach, beachSkyTexture, sandTexture, wetPitchTexture, type Beach } from './beach';
+import { buildBeach, beachGrassTexture, beachSkyTexture, wetPitchTexture, wornSquareTexture, type Beach } from './beach';
 import { Human, loadPlayerAsset, type Kit } from './human';
 import { boardTexture, crowdTexture, glowTexture, grassBumpTexture, grassTexture, pitchTexture, skyTexture } from './textures';
 
@@ -156,10 +156,16 @@ export class CricketWorld {
   private buildGround() {
     const beach = this.theme === 'beach';
     if (beach) {
-      const field = new THREE.Mesh(new THREE.CircleGeometry(BOUNDARY + 2, 96), new THREE.MeshStandardMaterial({ map: sandTexture(16), roughness: 1, color: 0xf3dfb2 }));
+      // Seaside grass inside the boundary, with a worn sandy square around the pitch.
+      const field = new THREE.Mesh(new THREE.CircleGeometry(BOUNDARY + 1, 96), new THREE.MeshStandardMaterial({ map: beachGrassTexture(9), roughness: 1 }));
       field.rotation.x = -Math.PI / 2;
       field.receiveShadow = true;
       this.scene.add(field);
+      const square = new THREE.Mesh(new THREE.PlaneGeometry(9, 24), new THREE.MeshStandardMaterial({ map: wornSquareTexture(), roughness: 1, transparent: true }));
+      square.rotation.x = -Math.PI / 2;
+      square.position.y = 0.005;
+      square.receiveShadow = true;
+      this.scene.add(square);
     } else {
       const grass = new THREE.Mesh(
         new THREE.CircleGeometry(BOUNDARY + 6, 96),
@@ -190,12 +196,12 @@ export class CricketWorld {
       d.position.set(Math.sin(a) * 27.4, 0.015, Math.cos(a) * 27.4);
       dots.add(d);
     }
-    this.scene.add(dots);
+    if (!beach) this.scene.add(dots);
 
     const rope = new THREE.Mesh(new THREE.TorusGeometry(BOUNDARY, 0.12, 6, 160), new THREE.MeshStandardMaterial({ color: beach ? 0xff5a36 : 0xffffff, emissive: 0x333333 }));
     rope.rotation.x = Math.PI / 2;
     rope.position.y = 0.12;
-    this.scene.add(rope);
+    if (!beach) this.scene.add(rope);
 
     // Stumps at both ends
     for (const end of [-1, 1]) {
@@ -456,7 +462,9 @@ export class CricketWorld {
   }
 
   /** Slow, cinematic orbit around the ground for menus. */
-  setMenu(on: boolean) {
+  private menuStyle: 'orbit' | 'sea' = 'orbit';
+  setMenu(on: boolean, style: 'orbit' | 'sea' = 'orbit') {
+    this.menuStyle = style;
     this.camMode = on ? 'menu' : 'tv';
     if (on) { this.mode = 'idle'; this.ball.visible = false; }
   }
@@ -847,7 +855,12 @@ export class CricketWorld {
     for (const h of this.all()) h.update(dt);
 
     // Camera
-    if (this.camMode === 'menu') {
+    if (this.camMode === 'menu' && this.menuStyle === 'sea') {
+      // Standing on the sand looking out to sea, drifting slowly along the beach.
+      const a = Math.sin(now / 16000);
+      this.camera.position.set(a * 30, 3.2, BOUNDARY + 6);
+      this.lookAt.set(a * 30 + 18, 2.4, BOUNDARY + 120);
+    } else if (this.camMode === 'menu') {
       const a = now / 24000;
       this.camera.position.set(Math.sin(a) * 58, 20 + Math.sin(a * 2.3) * 4, Math.cos(a) * 58);
       this.lookAt.set(0, 1.5, 0);

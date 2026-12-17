@@ -11,7 +11,9 @@ import { squadFor, teamById, type Team } from './world';
 export interface MatchSpec {
   kind: 'career' | 'exhibition' | 'quick' | 'versus';
   /** Beach Edition: you control a whole team (no career player), against the AI or a friend. */
-  beach?: { ourTeam: string };
+  beach?: { ourTeam: string; rosters?: { us?: string[]; them?: string[] } };
+  /** Decided before the match (Beach Edition does the toss on its own screen). */
+  batFirst?: 'us' | 'them';
   opponentId: string;
   venueId: string;
   fixtureId: string;
@@ -28,6 +30,12 @@ function fiveBowlers(team: Team, xi: AiBatter[]): Bowler[] {
   return out;
 }
 
+/** Player names the user typed on the player list (same order as the XI). */
+function rename(xi: AiBatter[], _bowlers: Bowler[], names?: string[]): AiBatter[] {
+  if (!names) return xi;
+  return xi.map((b, i) => ({ ...b, name: (names[i] ?? '').trim().slice(0, 18) || b.name }));
+}
+
 export function meAsBatter(s: CareerState): AiBatter {
   return { id: ME, name: s.player.name, role: s.player.role, skill: s.player.attributes.timing / 100, aggression: 0.5, weakVs: [] };
 }
@@ -41,11 +49,12 @@ export function buildSetup(s: CareerState, spec: MatchSpec, batFirst: 'us' | 'th
   const overs = s.settings.overs;
   if (spec.beach) {
     const ours = teamById(spec.beach.ourTeam), theirs = teamById(spec.opponentId);
-    const xi = squadFor(ours, 31), theirXi = squadFor(theirs, 57);
+    const xi = rename(squadFor(ours, 31), ours.bowlers, spec.beach.rosters?.us);
+    const theirXi = rename(squadFor(theirs, 57), theirs.bowlers, spec.beach.rosters?.them);
     return {
       mode: spec.kind === 'versus' ? 'versus' : 'quick', overs, venueId: spec.venueId, fixtureId: spec.fixtureId, competition: spec.competition, label: spec.label,
-      us: { team: ours, xi, bowlers: fiveBowlers(ours, xi) },
-      them: { team: theirs, xi: theirXi, bowlers: fiveBowlers(theirs, theirXi) },
+      us: { team: ours, xi, bowlers: fiveBowlers(ours, xi).map((b) => ({ ...b, name: xi.find((x) => x.id === b.id)?.name ?? b.name })) },
+      them: { team: theirs, xi: theirXi, bowlers: fiveBowlers(theirs, theirXi).map((b) => ({ ...b, name: theirXi.find((x) => x.id === b.id)?.name ?? b.name })) },
       playerBowls: true, myOvers: [], batFirst, seed,
     };
   }

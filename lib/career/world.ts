@@ -14,7 +14,12 @@ export interface Team extends RivalTeam {
 
 const IN_FIRST = ['Arjun', 'Rohan', 'Aditya', 'Karan', 'Siddharth', 'Varun', 'Nikhil', 'Pranav', 'Yash', 'Harsh', 'Dev', 'Aakash', 'Sameer', 'Vivek', 'Ankit', 'Gaurav', 'Akshay', 'Tushar', 'Kunal', 'Abhay', 'Neel', 'Om', 'Parth', 'Rehan', 'Sahil', 'Tejas', 'Uday', 'Vedant', 'Zaid', 'Ishan'];
 const IN_LAST = ['Mehra', 'Kulkarni', 'Deshpande', 'Rao', 'Pillai', 'Reddy', 'Chauhan', 'Joshi', 'Naik', 'Bhatt', 'Saxena', 'Menon', 'Kapoor', 'Bose', 'Ghosh', 'Arora', 'Bajaj', 'Malik', 'Sinha', 'Trivedi', 'Hegde', 'Iyer', 'Kamath', 'Nair', 'Shetty', 'Wagle', 'Patil', 'Desai', 'Rathi', 'Gokhale'];
+const SEA_FIRST = ['K.', 'P.', 'M.', 'O.', 'C.', 'S.', 'R.', 'T.', 'B.', 'L.', 'J.'];
 const INTL: Record<string, [string[], string[]]> = {
+  surfers: [SEA_FIRST, ['Krill', 'Pearl', 'Mackerel', 'Oyster', 'Clam', 'Sardine', 'Reef', 'Tide', 'Barnacle', 'Lobster', 'Jelly']],
+  sharks: [SEA_FIRST, ['Prawn', 'Kelp', 'Mussel', 'Anchovy', 'Conch', 'Shoal', 'Ripple', 'Trout', 'Bream', 'Limpet', 'Snapper']],
+  crabs: [SEA_FIRST, ['Coralie', 'Plankton', 'Urchin', 'Abalone', 'Cockle', 'Seahorse', 'Shrimpy', 'Turtle', 'Blowfish', 'Lagoon', 'Starfish']],
+  gulls: [SEA_FIRST, ['Splash', 'Marlin', 'Pebble', 'Surf', 'Sandy', 'Wave', 'Driftwood', 'Tuna', 'Bubbles', 'Halibut', 'Seaweed']],
   sa: [['Thabo', 'Jaco', 'Siya', 'Ryno', 'Lungi', 'Pieter', 'Kagiso', 'Marco', 'Wian', 'Sizwe', 'Ruan'], ['Mokoena', 'Steyl', 'Nkosi', 'Pienaar', 'Van Wyk', 'Botes', 'Dlamini', 'Venter', 'Coetzer', 'Khumalo', 'Le Roux']],
   eng: [['Ollie', 'Sam', 'Danny', 'Ben', 'Harry', 'Tom', 'Jack', 'Will', 'Archie', 'Freddie', 'Rory'], ['Fenwick', 'Hartley', 'Croft', 'Ashdown', 'Pembury', 'Whitlock', 'Garside', 'Hollins', 'Marlow', 'Thorne', 'Elsworth']],
   aus: [['Mitch', 'Lachie', 'Tom', 'Josh', 'Cam', 'Riley', 'Brodie', 'Hamish', 'Nate', 'Kyle', 'Zac'], ['Calder', 'Bryce', 'Kessler', 'Wren', 'Duggan', 'Petrie', 'Haddon', 'Morrow', 'Sayer', 'Tollner', 'Vickery']],
@@ -27,25 +32,35 @@ export function squadFor(team: Team, seed: number): AiBatter[] {
   const rng = mulberry32(seed);
   const names = INTL[team.id] ?? [IN_FIRST, IN_LAST];
   const used = new Set<string>(team.bowlers.map((b) => b.name));
-  const pick = () => {
+  // Beach sides: every player gets his own sea name (initial + surname, no repeats).
+  if (names[0] === SEA_FIRST) {
+    let k = 0;
+    const order = names[1].map((n, i) => ({ n, r: rng() + i * 0 })).sort((a, b) => a.r - b.r).map((x) => x.n);
+    const pickSea = () => { const i = k++; return `${SEA_FIRST[(i * 7 + seed) % SEA_FIRST.length]} ${order[i % order.length]}`; };
+    for (const b of team.bowlers) used.add(b.name);
+    return finish(pickSea);
+  }
+  return finish(() => pick());
+  function finish(namer: () => string): AiBatter[] {
+    const roles = ['Opener', 'Opener', 'Top order', 'Top order', 'Finisher', 'All-rounder', 'Wicket-keeper'];
+    const skill = [0.62, 0.6, 0.66, 0.6, 0.55, 0.5, 0.45];
+    const aggression = [0.55, 0.5, 0.45, 0.5, 0.65, 0.6, 0.55];
+    const top: AiBatter[] = roles.map((role, i) => ({
+      id: `${team.id}-bat${i}`, name: namer(), role, skill: Math.min(0.85, skill[i] + (rng() - 0.5) * 0.12 + (team.level === 'international' ? 0.04 : team.level === 'franchise' ? 0.02 : 0)),
+      aggression: aggression[i] + (rng() - 0.5) * 0.15, weakVs: WEAKNESSES[Math.floor(rng() * WEAKNESSES.length)],
+    }));
+    const tail: AiBatter[] = team.bowlers.slice(0, 4).map((b, i) => ({
+      id: b.id, name: b.name, role: 'Bowler', skill: 0.35 - i * 0.06, aggression: 0.45, weakVs: ['short', 'bouncer'],
+    }));
+    return [...top, ...tail];
+  }
+  function pick() {
     for (let i = 0; i < 50; i++) {
       const n = `${names[0][Math.floor(rng() * names[0].length)]} ${names[1][Math.floor(rng() * names[1].length)]}`;
       if (!used.has(n)) { used.add(n); return n; }
     }
     return `Player ${used.size}`;
-  };
-  const roles = ['Opener', 'Opener', 'Top order', 'Top order', 'Finisher', 'All-rounder', 'Wicket-keeper'];
-  const skill = [0.62, 0.6, 0.66, 0.6, 0.55, 0.5, 0.45];
-  const aggression = [0.55, 0.5, 0.45, 0.5, 0.65, 0.6, 0.55];
-  const top: AiBatter[] = roles.map((role, i) => ({
-    id: `${team.id}-bat${i}`, name: pick(), role, skill: Math.min(0.85, skill[i] + (rng() - 0.5) * 0.12 + (team.level === 'international' ? 0.04 : team.level === 'franchise' ? 0.02 : 0)),
-    aggression: aggression[i] + (rng() - 0.5) * 0.15, weakVs: WEAKNESSES[Math.floor(rng() * WEAKNESSES.length)],
-  }));
-  // The bowlers bat at 8-11.
-  const tail: AiBatter[] = team.bowlers.slice(0, 4).map((b, i) => ({
-    id: b.id, name: b.name, role: 'Bowler', skill: 0.35 - i * 0.06, aggression: 0.45, weakVs: ['short', 'bouncer'],
-  }));
-  return [...top, ...tail];
+  }
 }
 
 function coach(name: string, nickname: string, personality: string, tactics: string, sledges: string[]): Coach {
@@ -78,19 +93,19 @@ export const TEAMS: Record<string, Team> = {
   southern: T({ id: 'southern', nation: 'Southern Stars', short: 'SS', city: 'Chennai', level: 'domestic', colours: { primary: '#7c3aed', secondary: '#fde047' },
     coach: coach('K. Raman', 'The Professor', 'Quiet and clever.', 'Spin in the middle, yorkers at the death.', ['We have studied you.', 'Same shot again? We are waiting.']),
     bowlers: bowlers('ss', 128, ['Vedant Iyer', 'Kunal Menon', 'Akshay Hegde', 'Sameer Kamath', 'Tushar Nair']) }),
-  // ---- Beach cricket sides (Beach Edition) ----
-  surfers: T({ id: 'surfers', nation: 'Sunset Surfers', short: 'SUR', city: 'Sunset Cove', level: 'domestic', colours: { primary: '#ff7a1a', secondary: '#1b2a4a' },
-    coach: coach('Rocky Fernandes', 'Big Swing', 'Loud, flashy, loves a short ball.', 'Bangs it in short, then surprises you with a yorker.', ['Duck!', 'Too quick for you?']),
-    bowlers: bowlers('sur', 132, ['Rocky Fernandes', 'Danny Pinto', 'Max Rodrigues', 'Tito Costa', 'Ash Menezes']) }),
-  sharks: T({ id: 'sharks', nation: 'Sand Sharks', short: 'SHK', city: 'Palm Bay', level: 'domestic', colours: { primary: '#1d6fb8', secondary: '#e9d2a0' },
-    coach: coach('Meena Iyer', 'The Shark', 'Patient and ruthless.', 'Studies where you hit it, then takes that shot away and waits for a mistake.', ['Smell that? Fear.', 'Circling...']),
-    bowlers: bowlers('shk', 130, ['Arjun Nair', 'Kiran Pillai', 'Sid Menon', 'Leo Thomas', 'Ravi Kurup']) }),
-  crabs: T({ id: 'crabs', nation: 'Coconut Crabs', short: 'CRB', city: 'Coral Point', level: 'domestic', colours: { primary: '#d7263d', secondary: '#f6d55c' },
-    coach: coach('Benny Dsouza', 'Sideways', 'Tricky, loves variations.', 'Never bowls the same ball twice: slower balls, wide yorkers and spin.', ['Sideways, sideways!', 'Read that one?']),
-    bowlers: bowlers('crb', 126, ['Benny Dsouza', 'Joel Mascarenhas', 'Vik Shetty', 'Paddy Lobo', 'Sunny Bhat']) }),
-  gulls: T({ id: 'gulls', nation: 'Seagull Strikers', short: 'SGL', city: 'Lighthouse Beach', level: 'domestic', colours: { primary: '#f2f2f2', secondary: '#2bb3c9' },
-    coach: coach('Tara Singh', 'High Flyer', 'Bold and attacking.', 'Attacks the stumps and dares you to hit over the top.', ['Up, up and away!', 'Swing and a miss!']),
-    bowlers: bowlers('sgl', 134, ['Tara Singh', 'Manny Gill', 'Ollie Grewal', 'Jas Sandhu', 'Neel Bedi']) }),
+  // ---- Beach cricket sides (Beach Edition): sea creatures ----
+  surfers: T({ id: 'surfers', nation: 'Barracudas', short: 'BAR', city: 'Sunny Shore', level: 'domestic', colours: { primary: '#1f5fbf', secondary: '#f2f2f2' },
+    coach: coach('B. Bluefin', 'Big Swing', 'Loud, flashy, loves a short ball.', 'Bangs it in short, then surprises you with a yorker.', ['Duck!', 'Too quick for you?']),
+    bowlers: bowlers('sur', 132, ['B.Bluefin', 'T.Tarpon', 'G.Grouper', 'P.Pike', 'C.Carp']) }),
+  sharks: T({ id: 'sharks', nation: 'Stingrays', short: 'STR', city: 'Palm Bay', level: 'domestic', colours: { primary: '#c8202f', secondary: '#1b2a4a' },
+    coach: coach('S.Sting', 'The Sting', 'Patient and ruthless.', 'Studies where you hit it, then takes that shot away and waits for a mistake.', ['Smell that? Fear.', 'Circling...']),
+    bowlers: bowlers('shk', 130, ['S.Sting', 'M.Manta', 'E.Eel', 'R.Ray', 'S.Skate']) }),
+  crabs: T({ id: 'crabs', nation: 'Octopuses', short: 'OCT', city: 'Coral Point', level: 'domestic', colours: { primary: '#7b3fa0', secondary: '#f6d55c' },
+    coach: coach('O.Inky', 'Eight Arms', 'Tricky, loves variations.', 'Never bowls the same ball twice: slower balls, wide yorkers and spin.', ['Read that one?', 'Inked!']),
+    bowlers: bowlers('crb', 126, ['O.Inky', 'S.Squid', 'C.Cuttle', 'N.Nautilus', 'K.Kraken']) }),
+  gulls: T({ id: 'gulls', nation: 'Dolphins', short: 'DOL', city: 'Lighthouse Beach', level: 'domestic', colours: { primary: '#0fa3a3', secondary: '#ff8c1a' },
+    coach: coach('D.Flipper', 'High Flyer', 'Bold and attacking.', 'Attacks the stumps and dares you to hit over the top.', ['Up and away!', 'Swing and a miss!']),
+    bowlers: bowlers('sgl', 134, ['D.Flipper', 'P.Porpoise', 'W.Wavey', 'O.Orca', 'B.Beluga']) }),
 
   // ---- Franchise league ----
   monarchs: T({ id: 'monarchs', nation: 'Mumbai Monarchs', short: 'MUM', city: 'Mumbai', level: 'franchise', colours: { primary: '#0b3d91', secondary: '#d4af37' },

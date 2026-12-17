@@ -26,7 +26,7 @@ export default function MenuBackground({ time = 'night', dim = false, theme = 's
           return;
         }
         worldRef.current = world;
-        world.setMenu(true);
+        world.setMenu(true, theme === 'beach' ? 'sea' : 'orbit');
         world.setTimeOfDay(time);
         const fit = () => {
           const r = wrapRef.current?.getBoundingClientRect();

@@ -99,6 +99,44 @@ export function beachSkyTexture() {
   });
 }
 
+/** Patchy seaside grass, a bit dry and sandy in places. */
+export function beachGrassTexture(repeat = 6) {
+  return tex(512, 512, (g) => {
+    g.fillStyle = '#7fa646';
+    g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 260; i++) {
+      const x = Math.random() * 512, y = Math.random() * 512, r = 10 + Math.random() * 40;
+      const grd = g.createRadialGradient(x, y, 1, x, y, r);
+      const c = Math.random() < 0.5 ? '96,140,52' : Math.random() < 0.5 ? '160,150,80' : '120,160,60';
+      grd.addColorStop(0, `rgba(${c},0.55)`);
+      grd.addColorStop(1, `rgba(${c},0)`);
+      g.fillStyle = grd;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    for (let i = 0; i < 16000; i++) {
+      g.fillStyle = Math.random() < 0.5 ? `rgba(40,70,20,${Math.random() * 0.25})` : `rgba(200,210,120,${Math.random() * 0.2})`;
+      g.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 2.5);
+    }
+  }, [repeat, repeat]);
+}
+
+/** The worn, sandy square around the pitch. */
+export function wornSquareTexture() {
+  return tex(256, 512, (g) => {
+    g.fillStyle = '#b39a6a';
+    g.fillRect(0, 0, 256, 512);
+    for (let i = 0; i < 9000; i++) {
+      g.fillStyle = Math.random() < 0.6 ? `rgba(90,70,40,${Math.random() * 0.25})` : `rgba(140,150,80,${Math.random() * 0.3})`;
+      g.fillRect(Math.random() * 256, Math.random() * 512, 2, 2);
+    }
+    // soften the edges into the grass
+    const e = g.createLinearGradient(0, 0, 256, 0);
+    e.addColorStop(0, 'rgba(127,166,70,0.9)'); e.addColorStop(0.12, 'rgba(127,166,70,0)');
+    e.addColorStop(0.88, 'rgba(127,166,70,0)'); e.addColorStop(1, 'rgba(127,166,70,0.9)');
+    g.fillStyle = e; g.fillRect(0, 0, 256, 512);
+  });
+}
+
 const std = (color: number | string, rough = 0.85) => new THREE.MeshStandardMaterial({ color, roughness: rough });
 
 function palm(height: number, lean: number): THREE.Group {
@@ -233,6 +271,10 @@ export function buildBeach(scene: THREE.Scene, boundary: number): Beach {
   hill.scale.set(2.2, 0.5, 1);
   hill.position.set(-260, -2, shore + 330);
   scene.add(hill);
+  const hill2 = new THREE.Mesh(new THREE.SphereGeometry(70, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), std(0x6b7a52, 1));
+  hill2.scale.set(1.4, 0.7, 1);
+  hill2.position.set(-170, -4, -40);
+  scene.add(hill2);
   const boat = new THREE.Group();
   const hull = new THREE.Mesh(new THREE.BoxGeometry(6, 1.2, 2), std(0xd9452b));
   boat.add(hull);
@@ -242,18 +284,39 @@ export function buildBeach(scene: THREE.Scene, boundary: number): Beach {
   boat.position.set(60, 0.6, shore + 160);
   scene.add(boat);
 
-  // Boundary: a bright rope with little flags on sticks.
-  const flagMat = [0xff5a36, 0xffd23f, 0x2bb3c9, 0xffffff].map((c) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }));
-  for (let i = 0; i < 72; i++) {
-    const a = (i / 72) * Math.PI * 2;
-    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 4), std(0xffffff));
-    stick.position.set(Math.sin(a) * boundary, 0.6, Math.cos(a) * boundary);
-    scene.add(stick);
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.4), flagMat[i % 4]);
-    flag.position.set(Math.sin(a) * boundary + 0.3, 1.0, Math.cos(a) * boundary);
-    flag.rotation.y = a;
+  // Boundary: a white line, with tall yellow and black flags around it.
+  const line = new THREE.Mesh(new THREE.RingGeometry(boundary - 0.12, boundary + 0.12, 160), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  line.rotation.x = -Math.PI / 2;
+  line.position.y = 0.03;
+  scene.add(line);
+  const flagMats = [0xffd400, 0x1a1a1a].map((c) => new THREE.MeshStandardMaterial({ color: c, side: THREE.DoubleSide, roughness: 0.8 }));
+  const flags: THREE.Mesh[] = [];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + 0.2;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 4.5, 6), std(0xdddddd));
+    pole.position.set(Math.sin(a) * (boundary + 3), 2.25, Math.cos(a) * (boundary + 3));
+    scene.add(pole);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.0, 6, 1), flagMats[i % 2]);
+    flag.position.set(pole.position.x + 0.8, 3.9, pole.position.z);
+    flag.rotation.y = a + Math.PI / 2;
     scene.add(flag);
+    flags.push(flag);
   }
+  // A lighthouse on the rocks.
+  const lh = new THREE.Group();
+  for (let i = 0; i < 6; i++) {
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(2.2 - i * 0.2, 2.4 - i * 0.2, 4, 12), std(i % 2 ? 0xffffff : 0xd7263d, 0.6));
+    seg.position.y = 2 + i * 4;
+    lh.add(seg);
+  }
+  const lamp = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 2.5, 10), new THREE.MeshStandardMaterial({ color: 0xfff2b0, emissive: 0xffe08a, emissiveIntensity: 0.6 }));
+  lamp.position.y = 25.5;
+  lh.add(lamp);
+  const rocks = new THREE.Mesh(new THREE.DodecahedronGeometry(7, 0), std(0x55524c, 1));
+  rocks.scale.set(1.6, 0.6, 1.2);
+  lh.add(rocks);
+  lh.position.set(150, 0, shore + 40);
+  scene.add(lh);
 
   // Palms, umbrellas, huts and people around the ground (not on the sea side).
   const rand = (() => { let x = 12345; return () => ((x = (x * 16807) % 2147483647) / 2147483647); })();
@@ -303,6 +366,7 @@ export function buildBeach(scene: THREE.Scene, boundary: number): Beach {
       foam.position.z = shore + Math.sin(t * 0.9) * 1.6;
       (foam.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.25 * Math.sin(t * 0.9 + 1);
       boat.position.y = 0.6 + Math.sin(t * 1.3) * 0.15;
+      for (let i = 0; i < flags.length; i++) flags[i].rotation.x = Math.sin(t * 4 + i) * 0.12;
       boat.rotation.z = Math.sin(t * 1.1) * 0.05;
       // People cheer a little.
       for (let i = 0; i < people.length; i += 3) people[i].position.y = Math.max(0, Math.sin(t * 3 + i) * 0.05);
